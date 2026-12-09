@@ -144,9 +144,10 @@ for x0 in (4, 9):
         rect(g, x0, y0, x0 + 3, y0 + 3, 'w')
 ICONS['launcher'] = art(g)
 
-# ---- System Settings: sliders on a grey tile
+# ---- System Settings: sliders on a slate tile (darker than the grey,
+# which was too bright beside the other panel icons)
 g = canvas()
-rrect(g, 1, 1, 15, 15, 'g', 2)
+rrect(g, 1, 1, 15, 15, 'l', 2)
 for y, kx in ((4, 10), (8, 4), (12, 7)):
     rect(g, 3, y, 13, y + 1, 's')
     rect(g, kx, y - 1, kx + 2, y + 2, 'w')
@@ -408,14 +409,14 @@ MINI['notepad'] = """
 """
 
 MINI['control'] = """
-.gggggg.
-gggggwgg
-gsssswsg
-ggwggggg
-gswsssgg
-gggggwgg
-gsssswsg
-.gggggg.
+.llllll.
+lllllwll
+lsssswsl
+llwlllll
+lswsssll
+lllllwll
+lsssswsl
+.llllll.
 """
 
 MINI['filemgr'] = """
