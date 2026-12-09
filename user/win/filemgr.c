@@ -248,7 +248,7 @@ static int pl_w;			/* places, in a new window: as wide as the
 
 enum {
 	CM_NEWWIN = 1, CM_NEWFOLDER, CM_NEWFILE, CM_OPEN, CM_OPENWIN, CM_OPENTEXT,
-	CM_RENAME, CM_DELETE, CM_PROPS, CM_RUN, CM_CLOSE,
+	CM_RENAME, CM_DELETE, CM_PROPS, CM_CLOSE,
 	CM_CUT, CM_COPY, CM_PASTE, CM_PASTEINTO, CM_DUP, CM_SELALL, CM_INVERT, CM_COPYLOC,
 	CM_V_ICONS, CM_V_SMALL, CM_V_LIST, CM_V_DETAILS,
 	CM_S_NAME, CM_S_SIZE, CM_S_TIME, CM_S_TYPE, CM_S_DESC, CM_S_DIRS,
@@ -279,7 +279,6 @@ static MenuItem file_items[] = {
 	{ "&Delete...\tDel", CM_DELETE, 0 },
 	{ "&Properties\tAlt+Enter", CM_PROPS, 0 },
 	{ 0, 0, 0 },
-	{ "&Run Command...", CM_RUN, 0 },
 	{ "&Close\tCtrl+W", CM_CLOSE, 0 },
 };
 static MenuItem edit_items[] = {
@@ -3297,7 +3296,6 @@ static void sort_by(FileMgr *f, int sort, int rev)
 static int fm_command(FileMgr *f, int id)
 {
 	Win *w = f->w;
-	char buf[220];
 	int i;
 
 	switch (id) {
@@ -3316,12 +3314,6 @@ static int fm_command(FileMgr *f, int id)
 	case CM_RENAME: rename_item(f); break;
 	case CM_DELETE: delete_selection(f); break;
 	case CM_PROPS: properties(f); break;
-	case CM_RUN:
-		buf[0] = 0;
-		if (input_box(w, "Run Command", "Command line:", buf, 200) && buf[0] &&
-		    run_program(buf) < 0)
-			msgbox(w, "Run Command", "Cannot run the program.", MB_OK | MB_STOP);
-		break;
 	case CM_CLOSE: send(w, M_CLOSE, 0, 0); break;
 	case CM_CUT: if (!f->rdonly) copy_selection(f, 1); else beep(); break;
 	case CM_COPY: copy_selection(f, 0); break;

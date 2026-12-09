@@ -528,7 +528,6 @@ static const char readme[] =
 	"\n"
 	"THE KEYBOARD (port 2)\n"
 	"  Ctrl+Esc, Alt+F1  the launcher\n"
-	"  Alt+F2      run a command\n"
 	"  Alt+Tab     switch windows\n"
 	"  Alt+F4      close the window\n"
 	"  Alt+F3      the window menu\n"

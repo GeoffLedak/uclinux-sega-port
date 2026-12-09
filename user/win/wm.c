@@ -2576,11 +2576,6 @@ static void key(int k)
 			launcher_toggle();
 		return;
 	}
-	if (k == (K_ALT | (K_F1 + 1))) {
-		if (!modal)
-			run_dialog();
-		return;
-	}
 	if (top && k == (K_ALT | (K_F1 + 3))) {
 		send(top, M_COMMAND, SC_CLOSE, 0);
 		return;

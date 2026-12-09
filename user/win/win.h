@@ -352,7 +352,6 @@ extern int panel_h;			/* PANEL_H once the panel is there */
 void desktop_start(void);
 void desktop_resize(void);		/* after the screen's size changed */
 void launcher_toggle(void);		/* the application launcher */
-void run_dialog(void);			/* run a command */
 void leave_dialog(void);		/* log out */
 void panel_update(void);		/* the task manager */
 void set_wallpaper(int i);

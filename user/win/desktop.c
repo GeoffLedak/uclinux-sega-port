@@ -40,7 +40,6 @@ static const App apps[] = {
 	{ "Puzzle", "game fifteen", icon_puzzle, app_puzzle, CAT_GAMES, 0 },
 	{ "Read Me", "help", icon_readme, app_readme, CAT_HELP, 1 },
 	/* (found only by searching) */
-	{ "Run Command...", "run program shell", icon_terminal, run_dialog, NCATS, 0 },
 	{ "Leave...", "log out logout quit exit shut down", icon_leave, leave_dialog, NCATS, 0 },
 };
 #define NAPPS	COUNT(apps)
@@ -257,11 +256,10 @@ static void inval_desk_icon(int i)
 	invalidate_screen(&r);
 }
 
-enum { DM_SETTINGS = 1, DM_RUN, DM_LEAVE };
+enum { DM_SETTINGS = 1, DM_LEAVE };
 
 static MenuItem desk_items[] = {
 	{ "Configure Desktop and &Wallpaper...", DM_SETTINGS, 0 },
-	{ "&Run Command...\tAlt+F2", DM_RUN, 0 },
 	{ 0, 0, 0 },
 	{ "&Leave...", DM_LEAVE, 0 },
 };
@@ -300,7 +298,6 @@ static int desktop_proc(Win *w, int msg, int a, int b)
 	case M_RDOWN:
 		switch (popup_menu(w, &desk_menu, a, b)) {
 		case DM_SETTINGS: app_control(); break;
-		case DM_RUN: run_dialog(); break;
 		case DM_LEAVE: leave_dialog(); break;
 		}
 		return 1;
@@ -560,7 +557,7 @@ void desktop_resize(void)
 #define L_W		232
 #define L_H		152
 #define HEAD_H		20		/* the search field */
-#define FOOT_H		18		/* Run Command and Leave */
+#define FOOT_H		18		/* Leave */
 #define CAT_W		104
 #define CAT_ROW		12
 #define APP_ROW		18
@@ -576,7 +573,7 @@ typedef struct {
 	int caret;
 } Launcher;
 
-enum { FOOT_RUN = 1, FOOT_LEAVE };
+enum { FOOT_LEAVE = 1 };
 
 static int lower(int c)
 {
@@ -627,10 +624,8 @@ static void foot_rect(int which, Rect *r)
 {
 	int y = L_H - 2 - FOOT_H + 2;
 
-	if (which == FOOT_RUN)
-		set_rect(r, 4, y, 4 + 102, y + FOOT_H - 4);
-	else
-		set_rect(r, L_W - 2 - 4 - 66, y, L_W - 2 - 4, y + FOOT_H - 4);
+	(void)which;
+	set_rect(r, L_W - 2 - 4 - 66, y, L_W - 2 - 4, y + FOOT_H - 4);
 }
 
 static void l_paint(Win *w, Launcher *l)
@@ -677,13 +672,8 @@ static void l_paint(Win *w, Launcher *l)
 	}
 	if (!l->n)
 		text(CAT_W + 8, APPS_Y + 8, "Nothing found", C_SILVER, F_UI);
-	/* the foot: Run Command and Leave */
+	/* the foot: Leave */
 	hline(0, c.r, c.b - FOOT_H, C_LINE);
-	foot_rect(FOOT_RUN, &r);
-	if (l->hot_foot == FOOT_RUN)
-		round_fill(r.l, r.t, r.r, r.b, C_LINE);
-	draw_icon(r.l + 3, r.t + 3, small_program, 8);
-	text(r.l + 15, r.t + 3, "Run Command...", C_WHITE, F_UI);
 	foot_rect(FOOT_LEAVE, &r);
 	if (l->hot_foot == FOOT_LEAVE)
 		round_fill(r.l, r.t, r.r, r.b, C_LINE);
@@ -704,7 +694,7 @@ static int l_hit(Win *w, Launcher *l, int x, int y, int *n)
 		*n = (y - APPS_Y - 2) / APP_ROW;
 		return *n < l->n ? 2 : 0;
 	}
-	for (*n = FOOT_RUN; *n <= FOOT_LEAVE; (*n)++) {
+	for (*n = FOOT_LEAVE; *n <= FOOT_LEAVE; (*n)++) {
 		foot_rect(*n, &r);
 		if (in_rect(&r, x, y))
 			return 3;
@@ -737,12 +727,10 @@ static void l_launch(Win *w, Launcher *l, int i)
 
 static void l_foot(Win *w, int which)
 {
+	(void)which;
 	send(w, M_CLOSE, 0, 0);
 	repaint_now();
-	if (which == FOOT_RUN)
-		run_dialog();
-	else
-		leave_dialog();
+	leave_dialog();
 }
 
 static int launcher_proc(Win *w, int msg, int a, int b)
@@ -875,18 +863,8 @@ void launcher_toggle(void)
 }
 
 /* ---------------------------------------------------------------- */
-/* Run Command and Leave                                             */
+/* Leave                                                             */
 /* ---------------------------------------------------------------- */
-
-void run_dialog(void)
-{
-	char buf[128];
-
-	buf[0] = 0;
-	if (input_box(active, "Run Command", "Program to run (in /bin, or a path):", buf, sizeof buf) &&
-	    buf[0] && run_program(buf) < 0)
-		msgbox(active, "Run Command", "Cannot run the program.", MB_OK | MB_STOP);
-}
 
 void leave_dialog(void)
 {

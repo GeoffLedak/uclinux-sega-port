@@ -7,7 +7,7 @@
  * The mouse pointer is moved with the d-pad of the joypad in port 1
  * (or a mouse): A is the left button, B the right button, C a double
  * click, Start opens the launcher. The keyboard in port 2 works as
- * usual (Alt+Tab, Alt+F4, Ctrl+Esc, Alt+F2 ...).
+ * usual (Alt+Tab, Alt+F4, Ctrl+Esc ...).
  */
 #include <stdio.h>
 #include <string.h>
