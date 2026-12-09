@@ -6,8 +6,8 @@
  *
  * Video memory in graphics mode:
  *   0x0000 - 0x8BFF  the screen: 1120 tiles, tile t at (t % 40, t / 40)
- *   0x8C00 - 0x8FFF  pointer shapes, 4 tiles each
- *   0x9000           a blank tile, for the border (GENESIS_GFX_MARGIN)
+ *   0x8C00 - 0x91FF  pointer shapes, 4 tiles each (12 of them)
+ *   0x9200           a blank tile, for the border (GENESIS_GFX_MARGIN)
  *   0xA800           sprite table: sprite 0 is the pointer
  *   0xC000           name table of plane A, and of plane B too, so both
  *                    planes show the screen and colour 0 (transparent)
@@ -51,11 +51,12 @@
 #define VDP_CTRL32	(*(volatile unsigned long *)0xC00004)
 
 #define PTR_TILE	GENESIS_GFX_TILES	/* first pointer tile (1120) */
-#define BLANK_TILE	(PTR_TILE + 4 * GENESIS_GFX_POINTER_SHAPES)	/* 1152 */
+#define BLANK_TILE	(PTR_TILE + 4 * GENESIS_GFX_POINTER_SHAPES)	/* 1168 */
 #define DIRTY_LONGS	((GENESIS_GFX_TILES + 31) / 32)
 #define QSIZE		16			/* button events (power of 2) */
 
 extern short get_pad(short pad);		/* hw_md.S */
+extern unsigned short genesis_keyboard_mods(void);	/* genesis_keyboard.c */
 
 int genesis_gfx_active;
 static struct task_struct *owner;
@@ -101,7 +102,7 @@ static void queue_event(unsigned short b, unsigned short pad)
 	e->x = px;
 	e->y = py;
 	e->buttons = b;
-	e->pad = pad;
+	e->pad = pad | genesis_keyboard_mods();	/* (Shift/Ctrl+click) */
 	e->time = frames;
 	qhead = (qhead + 1) & (QSIZE - 1);
 }
@@ -612,7 +613,7 @@ static int gfx_input(unsigned long arg)
 		e.x = px;
 		e.y = py;
 		e.buttons = buttons;
-		e.pad = lastpad;
+		e.pad = lastpad | genesis_keyboard_mods();
 		e.time = frames;
 	}
 	restore_flags(flags);

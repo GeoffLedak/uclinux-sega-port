@@ -291,6 +291,8 @@ void set_scroll(Win *w, int vert, int pos, int max, int page);
 void scroll_client(Win *w, int dx, int dy);
 extern int wm_copy;	/* move what it shows; the rest is redrawn */
 void set_pointer(int shape);
+extern int mouse_mods;			/* K_CTRL, K_SHIFT held at the last mouse event */
+Win *win_at(int x, int y);		/* whose client area is at screen x, y, or 0 */
 void center_window(Win *w, Win *over);
 int  is_child_of(Win *w, Win *parent);
 int  win_shown(Win *w);			/* not hidden or minimized */
@@ -338,7 +340,6 @@ Win *dialog_create(Win *owner, int w, int h, const char *title, Proc proc, void 
 #define MB_EXCLAIM	0x30
 #define MB_INFO		0x40
 int  msgbox(Win *owner, const char *title, const char *text, int flags);
-/* returns 1 and fills path (256 bytes) if a file was chosen */
 /* a file path: a 255-character directory and a 255-character name */
 #define PATH_LEN	512
 void path_join(char *out, const char *dir, const char *name);	/* out: PATH_LEN */

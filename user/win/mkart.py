@@ -393,6 +393,61 @@ rect(g, 7, 5, 9, 11, 'k')
 rect(g, 7, 12, 9, 14, 'k')
 ICONS['mb_excl'] = art(g)
 
+# ---- kinds of file, for File Manager's large icons: a page with its
+# corner turned down, and what is on it
+def page(g):
+    rect(g, 3, 1, 13, 15, 'w')
+    # the turned-down corner
+    for i in range(4):
+        for x in range(10 + i, 13):
+            put(g, x, 1 + i, '.')
+    for i in range(3):
+        put(g, 10, 1 + i, 'g')
+        put(g, 10 + i, 4, 'g')
+    put(g, 11, 2, 'g'); put(g, 11, 3, 's'); put(g, 12, 3, 'g')
+
+g = canvas()
+page(g)
+for y, r in ((6, 11), (8, 10), (10, 11), (12, 8)):
+    rect(g, 5, y, r, y + 1, 'g')
+ICONS['doc'] = art(g)
+
+g = canvas()
+page(g)
+over(g, 5, 6, """
+k.kk.k
+......
+kk.k.k
+......
+k.k.kk
+""")
+ICONS['blank'] = art(g)
+
+g = canvas()
+page(g)
+rect(g, 4, 9, 12, 14, 'G')
+rect(g, 4, 6, 12, 9, 'b')
+put(g, 9, 6, 'y'); put(g, 10, 6, 'y'); put(g, 9, 7, 'y'); put(g, 10, 7, 'y')
+over(g, 4, 8, """
+.G....
+GGG..G
+GGGGGG
+""")
+ICONS['picture'] = art(g)
+
+# ---- a program: a window with a title bar
+g = canvas()
+rrect(g, 1, 2, 15, 14, 'g')
+rect(g, 2, 3, 14, 5, 'b')
+rect(g, 2, 5, 14, 13, 'k')
+put(g, 12, 3, 'w')
+over(g, 4, 7, """
+w...
+.w..
+w..ww
+""")
+ICONS['program'] = art(g)
+
 # ---------------------------------------------------------------------------
 # 8x8 versions of the icons, for title bars, where shrinking them won't do
 MINI = {}
@@ -741,6 +796,28 @@ SMALL['prev'] = """
 ........
 """
 
+SMALL['blank'] = """
+.wwww...
+.wwwww..
+.wkwkww.
+.wwwwww.
+.wkkwkw.
+.wwwwww.
+.wwwwww.
+........
+"""
+
+SMALL['picture'] = """
+.wwwww..
+.bbbyw..
+.bbbbw..
+.bGbbw..
+.GGGbw..
+.GGGGw..
+.wwwww..
+........
+"""
+
 # pointers: '1' black, '2' white, '.' transparent; (hot x, hot y);
 # halo = surround with white. The arrow and the busy pointer are black
 # with a white edge.
@@ -875,6 +952,42 @@ POINTERS.append(('cross', 7, 7, True, """
 ...............
 """))
 
+
+# dragging files: the arrow with a page by it (a + on it: copying), and
+# a ring with a bar across where they can't be dropped
+def drag_pointer(plus):
+    arrow = [list(r.ljust(16, '.')) for r in POINTERS[0][4].strip('\n').split('\n')]
+    arrow = arrow[:11] + [list('2111222' + '.' * 9), list('2122' + '.' * 12),
+                          list('22' + '.' * 14), list('.' * 16), list('.' * 16)]
+    while len(arrow) < 16:
+        arrow.append(list('.' * 16))
+    pg = ["11111111",
+          "12222221",
+          "12211221" if plus else "12111121",
+          "12111121" if plus else "12222221",
+          "12111121" if plus else "12111121",
+          "12211221" if plus else "12222221",
+          "12222221",
+          "11111111"]
+    for y in range(8):
+        for x in range(8):
+            arrow[8 + y][8 + x] = pg[y][x]
+    return '\n'.join(''.join(r) for r in arrow)
+
+POINTERS.append(('drag_move', 0, 0, False, drag_pointer(False)))
+POINTERS.append(('drag_copy', 0, 0, False, drag_pointer(True)))
+
+def no_drop():
+    g = [['.'] * 16 for _ in range(16)]
+    for y in range(15):
+        for x in range(15):
+            dx, dy = x - 7, y - 7
+            d = (dx * dx + dy * dy) ** 0.5
+            if 5.0 <= d <= 7.0 or (d < 5.5 and abs(dx - dy) <= 1):
+                g[y][x] = '1'
+    return '\n'.join(''.join(r) for r in g)
+
+POINTERS.append(('no_drop', 7, 7, True, no_drop()))
 
 def rows(art, size):
     r = [line for line in art.strip('\n').split('\n')]

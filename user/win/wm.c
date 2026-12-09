@@ -75,6 +75,7 @@ static int depth;			/* nested dialogs */
 static int ndead;
 
 static int ptr_x = FB_W / 2, ptr_y = FB_H / 2, buttons;
+int mouse_mods;				/* K_CTRL, K_SHIFT held: Ctrl+click */
 static int pointer_shape = -1, busy_count;
 
 static Win *last_click_win;
@@ -769,6 +770,18 @@ static Win *find_hit(Win *w, int x, int y, int *ht)
 	return find_hit(found, x, y, ht);
 }
 
+/* the window whose client area is at (x, y) on the screen, or 0 (for
+ * dropping things dragged from another window) */
+Win *win_at(int x, int y)
+{
+	int ht;
+	Win *w = find_hit(root, x, y, &ht);
+
+	if (ht != HT_CLIENT || (modal && !is_child_of(w, modal)))
+		return 0;
+	return w;
+}
+
 /* ---------------------------------------------------------------- */
 /* Creating and managing windows                                     */
 /* ---------------------------------------------------------------- */
@@ -1437,6 +1450,7 @@ static int poll_event(Event *e)
 			in.buttons = ((in.buttons & B_LEFT) ? B_RIGHT : 0) |
 				     ((in.buttons & B_RIGHT) ? B_LEFT : 0);
 		have_pend = 0;
+		mouse_mods = ((in.pad & 0x4000) ? K_CTRL : 0) | ((in.pad & 0x2000) ? K_SHIFT : 0);
 		/* Start on the pad: the application launcher */
 		if ((in.pad & 0x80) && !(last_pad & 0x80))
 			push_key(K_START);
@@ -1464,6 +1478,7 @@ static int poll_event(Event *e)
 	 * let go: take that from the state here, or the next press would
 	 * look like Start still held, until the pointer moved. */
 	last_pad = in.pad;
+	mouse_mods = ((in.pad & 0x4000) ? K_CTRL : 0) | ((in.pad & 0x2000) ? K_SHIFT : 0);
 	if (in.x != ptr_x || in.y != ptr_y) {
 		ptr_x = in.x;
 		ptr_y = in.y;
@@ -2122,6 +2137,10 @@ static int track_menu(Win *owner, int start, Menu *single, int x, int y,
 	Popup p;
 	Event e;
 	int cur = start, result = 0, done = 0, i, h, dragged = 0, k;
+	/* a menu that opens under the pointer while the button is held (a
+	 * right click near the bottom of the screen): letting go without
+	 * moving leaves it open, rather than choosing what is under it */
+	int fresh = held && single;
 	Rect s;
 
 	memset(&p, 0, sizeof p);
@@ -2177,6 +2196,7 @@ static int track_menu(Win *owner, int start, Menu *single, int x, int y,
 		case E_DOWN:
 			held = 1;
 			dragged = 0;
+			fresh = 0;
 			i = single ? -1 : bar_hit(owner, ptr_x, ptr_y);
 			if (i >= 0) {
 				if (i != cur) {
@@ -2198,6 +2218,11 @@ static int track_menu(Win *owner, int start, Menu *single, int x, int y,
 			break;
 		case E_UP:
 			held = 0;
+			if (fresh && !dragged) {
+				fresh = 0;
+				break;
+			}
+			fresh = 0;
 			h = popup_hit(&p, ptr_x, ptr_y);
 			if (h >= 0) {
 				if (!(p.m->items[h].flags & MF_GRAY)) {

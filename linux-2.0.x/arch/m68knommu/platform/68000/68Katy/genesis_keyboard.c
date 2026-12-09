@@ -980,6 +980,16 @@ number:
 
 extern int genesis_gfx_active;          /* genesis_gfx.c: the desktop is running */
 
+/* Shift and Ctrl held now, as GENESIS_GFX_SHIFT / GENESIS_GFX_CTRL: the
+ * desktop gets them with each mouse event (Ctrl+click, Shift+click) */
+unsigned short genesis_keyboard_mods(void)
+{
+    unsigned long f = ControlGlobalz.keyboardFlags;
+
+    return ((f & kShiftDown) ? GENESIS_GFX_SHIFT : 0) |
+           ((f & kControlDown) ? GENESIS_GFX_CTRL : 0);
+}
+
 /*
  * Process keyboard input and feed to TTY
  * Called from the vblank handler

@@ -25,8 +25,8 @@ static FILE *script;
 static unsigned long frames = 1000;
 static int px = FB_W / 2, py = FB_H / 2, pb, shape = -1, margin;
 static unsigned short pal[64];
-static u32 ptiles[8][32];
-static int phx[8], phy[8];
+static u32 ptiles[12][32];
+static int phx[12], phy[12];
 
 static struct hw_input queue[64];
 static int qh, qt, moved;
@@ -35,6 +35,7 @@ static int nkeys;
 static int waiting;			/* frames left of a wait */
 
 static int pad;				/* the pad's buttons (0x80 Start) */
+static int mods;			/* "mods cs": Ctrl, Shift held (as the kernel's) */
 
 static void push(void)
 {
@@ -43,7 +44,7 @@ static void push(void)
 	e->x = px;
 	e->y = py;
 	e->buttons = pb;
-	e->pad = pad;
+	e->pad = pad | mods;
 	e->time = frames;
 	qh = (qh + 1) & 63;
 }
@@ -233,6 +234,9 @@ static int step(void)
 		push();
 		pad = 0;
 		push();
+	} else if (!strcmp(cmd, "mods")) {	/* mods c, mods s, mods cs, mods - */
+		sscanf(line, "%*s %199s", arg);
+		mods = (strchr(arg, 'c') ? 0x4000 : 0) | (strchr(arg, 's') ? 0x2000 : 0);
 	} else if (!strcmp(cmd, "key")) {
 		unescape(line + 4);
 	} else if (!strcmp(cmd, "wait") && n >= 2) {
@@ -299,7 +303,7 @@ int hw_input(struct hw_input *e)
 	e->x = px;
 	e->y = py;
 	e->buttons = pb;
-	e->pad = pad;
+	e->pad = pad | mods;
 	e->time = frames;
 	moved = 0;
 	return 0;

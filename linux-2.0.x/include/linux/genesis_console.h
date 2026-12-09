@@ -112,7 +112,7 @@ struct genesis_gfx_pointer {
 	int hot_x, hot_y;
 	const unsigned long *tiles;	/* 32 longs, or 0 */
 };
-#define GENESIS_GFX_POINTER_SHAPES	8
+#define GENESIS_GFX_POINTER_SHAPES	12
 
 /* Read the next button event (returns 1): where the pointer was and the
  * buttons held after the change. With no event waiting, returns 0 and
@@ -124,7 +124,8 @@ struct genesis_gfx_input {
 	unsigned short pad;		/* raw joypad: 0 0 0 1 M X Y Z S A C B R L D U;
 					 * with a mouse, GENESIS_GFX_MOUSE and the
 					 * buttons as the joypad's: S start, A left,
-					 * C middle, B right */
+					 * C middle, B right; and GENESIS_GFX_SHIFT,
+					 * GENESIS_GFX_CTRL for the keyboard */
 	unsigned long time;		/* frame number */
 };
 #define GENESIS_GFX_LEFT	1
@@ -152,6 +153,8 @@ struct genesis_gfx_input {
 #define GENESIS_GFX_MARGIN	0x4719
 
 #define GENESIS_GFX_MOUSE	0x8000	/* in pad: the input is a Mega Mouse */
+#define GENESIS_GFX_CTRL	0x4000	/* in pad: Ctrl held on the keyboard */
+#define GENESIS_GFX_SHIFT	0x2000	/* in pad: Shift held on the keyboard */
 
 /*
  * The Z80 (vgmplay plays music on it, so that the music keeps time

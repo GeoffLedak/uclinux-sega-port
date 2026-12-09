@@ -36,6 +36,10 @@ extern const unsigned char icon_mb_stop[256];
 extern const unsigned char icon_mb_info[256];
 extern const unsigned char icon_mb_question[256];
 extern const unsigned char icon_mb_excl[256];
+extern const unsigned char icon_doc[256];
+extern const unsigned char icon_blank[256];
+extern const unsigned char icon_picture[256];
+extern const unsigned char icon_program[256];
 extern const unsigned char *const mini_table[];	/* icon, its 8x8 version, ..., 0 */
 extern const unsigned char small_folder[64];
 extern const unsigned char small_file[64];
@@ -58,6 +62,8 @@ extern const unsigned char small_check[64];
 extern const unsigned char small_close[64];
 extern const unsigned char small_next[64];
 extern const unsigned char small_prev[64];
+extern const unsigned char small_blank[64];
+extern const unsigned char small_picture[64];
 
 /* mouse pointers: 4 sprite tiles each (palette 3: 1 black, 2 white) */
 #define PTR_ARROW 0
@@ -68,7 +74,10 @@ extern const unsigned char small_prev[64];
 #define PTR_SIZE_NWSE 5
 #define PTR_SIZE_NESW 6
 #define PTR_CROSS 7
-#define PTR_COUNT 8
+#define PTR_DRAG_MOVE 8
+#define PTR_DRAG_COPY 9
+#define PTR_NO_DROP 10
+#define PTR_COUNT 11
 extern const unsigned int pointer_tiles[PTR_COUNT][32];
 extern const unsigned char pointer_hot[PTR_COUNT * 2];
 
