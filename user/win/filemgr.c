@@ -199,6 +199,7 @@ struct FileMgr {
 	Entry *e;
 	int n, cap;
 	int mode, sort, rev, dirs_first, hidden, show_places;
+	int plw, pl_sizing;		/* places: how wide; being made wider */
 	int cur, anchor, hover, drop;	/* items, -1 = none */
 	int kbd;			/* the keyboard was used: show the focus */
 	int scroll;			/* pixels down, or across in the list view */
@@ -234,8 +235,10 @@ static const char *const col_names[4] = { "Name", "Size", "Date", "Type" };
 
 #define TB_H	16		/* toolbar */
 #define ST_H	11		/* status bar */
-static int pl_w = 60;		/* places: as wide as the longest name */
-#define PL_W	pl_w
+static int pl_w;			/* places, in a new window: as wide as the
+				 * longest name, or as last dragged */
+#define PL_W	f->plw
+#define PL_MIN	24
 #define HDR_H	11		/* the details view's column headings */
 #define PAD	2
 #define ICON_CW	54		/* icon view: least cell width */
@@ -259,7 +262,6 @@ static const struct { const char *name, *path; } place[] = {
 	{ "/", "/" },
 	{ "Temp", "/tmp" },
 	{ "Var", "/var" },
-	{ "Programs", "/bin" },
 	{ "Config", "/etc" },
 };
 #define NPLACES	COUNT(place)
@@ -318,8 +320,7 @@ static MenuItem go_items[] = {
 	{ "&/", CM_GO + 0, 0 },
 	{ "&Temp", CM_GO + 1, 0 },
 	{ "&Var", CM_GO + 2, 0 },
-	{ "&Programs", CM_GO + 3, 0 },
-	{ "&Config", CM_GO + 4, 0 },
+	{ "&Config", CM_GO + 3, 0 },
 };
 static MenuItem help_items[] = {
 	{ "&About File Manager...", CM_ABOUT, 0 },
@@ -2568,6 +2569,52 @@ static void inval_place(FileMgr *f, int i)
 	invalidate_client(f->places, 0, PLACE_Y + i * PLACE_H, c.r, PLACE_Y + (i + 1) * PLACE_H);
 }
 
+static void fm_layout(FileMgr *f);
+
+/* the line between the places and the files: x (in the window's
+ * client, the same across as the places') near it? */
+static int on_pl_edge(FileMgr *f, int x)
+{
+	return f->show_places && x >= PL_W - 3 && x <= PL_W + 1;
+}
+
+/* dragging the line: M_LDOWN, M_MOVE, M_LUP at x */
+static int pl_size(FileMgr *f, int msg, int x)
+{
+	Rect c;
+	int nw;
+
+	switch (msg) {
+	case M_LDOWN:
+		if (!on_pl_edge(f, x))
+			return 0;
+		f->pl_sizing = 1;
+		set_pointer(PTR_SIZE_WE);
+		return 1;
+	case M_MOVE:
+		if (!f->pl_sizing)
+			return 0;
+		win_client(f->w, &c);
+		nw = x;
+		if (nw > c.r - 60)
+			nw = c.r - 60;
+		if (nw < PL_MIN)
+			nw = PL_MIN;
+		if (nw != f->plw) {
+			f->plw = pl_w = nw;
+			fm_layout(f);
+		}
+		return 1;
+	case M_LUP:
+		if (!f->pl_sizing)
+			return 0;
+		f->pl_sizing = 0;
+		set_pointer(PTR_ARROW);
+		return 1;
+	}
+	return 0;
+}
+
 static int places_proc(Win *w, int msg, int a, int b)
 {
 	FileMgr *f = w->data;
@@ -2592,13 +2639,17 @@ static int places_proc(Win *w, int msg, int a, int b)
 		}
 		return 1;
 	case M_CURSOR:
-		i = place_at(f, b);
+		i = on_pl_edge(f, a) ? -1 : place_at(f, b);
 		if (i != f->phover) {
 			inval_place(f, f->phover);
 			f->phover = i;
 			inval_place(f, i);
 		}
-		return PTR_ARROW;
+		return on_pl_edge(f, a) ? PTR_SIZE_WE : PTR_ARROW;
+	case M_MOVE:
+	case M_LUP:
+		pl_size(f, msg, a);
+		return 1;
 	case M_HOVER:
 		if (!a && f->phover >= 0) {
 			inval_place(f, f->phover);
@@ -2607,6 +2658,8 @@ static int places_proc(Win *w, int msg, int a, int b)
 		return 1;
 	case M_LDOWN:
 	case M_LDBL:
+		if (pl_size(f, M_LDOWN, a))
+			return 1;
 		i = place_at(f, b);
 		if (i >= 0 && strcmp(f->dir, place[i].path))
 			fm_go(f, place[i].path, 0, 1);
@@ -3404,6 +3457,20 @@ static int fm_proc(Win *w, int msg, int a, int b)
 	case M_SIZE:
 		fm_layout(f);
 		return 1;
+	case M_CURSOR:
+		if (on_pl_edge(f, a) && b >= TB_H)
+			return PTR_SIZE_WE;
+		break;
+	case M_LDOWN:
+	case M_LDBL:
+		if (b >= TB_H && pl_size(f, M_LDOWN, a))
+			return 1;
+		break;
+	case M_MOVE:
+	case M_LUP:
+		if (pl_size(f, msg, a))
+			return 1;
+		break;
 	case M_ACTIVATE:
 		if (a) {
 			if (!win_shown(f->addr))
@@ -3471,9 +3538,12 @@ void app_filemgr(const char *dir)
 
 	if (!f)
 		return;
-	for (i = 0; i < (int)NPLACES; i++)
-		if (text_w(place[i].name, F_UI) + 20 > pl_w)
-			pl_w = text_w(place[i].name, F_UI) + 20;
+	if (!pl_w) {
+		pl_w = text_w("Places", F_UI) + 8;
+		for (i = 0; i < (int)NPLACES; i++)
+			if (text_w(place[i].name, F_UI) + 19 > pl_w)
+				pl_w = text_w(place[i].name, F_UI) + 19;
+	}
 	work_area(&wa);
 	if (ww > wa.r - wa.l)
 		ww = wa.r - wa.l;
@@ -3510,6 +3580,7 @@ void app_filemgr(const char *dir)
 	f->crumbs = win_create(w, 0, 0, 20, TBB, S_CHILD, 0, crumbs_proc, f);
 	f->addr = ctl_edit(w, 0, 0, 20, TBB, "", 0);
 	win_show(f->addr, 0);
+	f->plw = pl_w;
 	f->places = win_create(w, 0, 0, PL_W, 20, S_CHILD, 0, places_proc, f);
 	f->hdr = win_create(w, 0, 0, 20, HDR_H, S_CHILD, 0, hdr_proc, f);
 	f->view = win_create(w, 0, 0, 20, 20, S_CHILD | S_TABSTOP |
