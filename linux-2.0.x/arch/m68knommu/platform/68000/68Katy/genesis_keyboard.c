@@ -923,31 +923,62 @@ void genesis_tty_input(const char *s, int len)
     need_resched = 1;
 }
 
-/* Escape sequences sent for special keys (VT220 / xterm style) */
-static const char *special_key_sequence(unsigned char key, int ctrl)
+/*
+ * Escape sequences sent for special keys (VT220 / xterm style). With
+ * Shift or Ctrl held they carry xterm's modifier number, 1 + 1 (Shift)
+ * + 4 (Ctrl): Shift+Up is ESC [1;2A, Ctrl+Shift+Delete ESC [3;6~.
+ * (Alt is sent as an ESC in front instead.)
+ */
+static const char *special_key_sequence(unsigned char key, int mods)
 {
-    static const char *fkeys[12] = {
-        "\033OP", "\033OQ", "\033OR", "\033OS", "\033[15~", "\033[17~",
-        "\033[18~", "\033[19~", "\033[20~", "\033[21~", "\033[23~", "\033[24~"
-    };
+    static const unsigned char tilde[] = { 1, 2, 3, 4, 5, 6 };
+    static const unsigned char fnum[12] = { 0, 0, 0, 0, 15, 17, 18, 19, 20, 21, 23, 24 };
+    static char buf[16];
+    int n;
 
     switch (key) {
-        case kUpArrowKey:    return ctrl ? "\033[1;5A" : "\033[A";
-        case kDownArrowKey:  return ctrl ? "\033[1;5B" : "\033[B";
-        case kRightArrowKey: return ctrl ? "\033[1;5C" : "\033[C";
-        case kLeftArrowKey:  return ctrl ? "\033[1;5D" : "\033[D";
-        case kHomeKey:       return "\033[1~";
-        case kInsertKey:     return "\033[2~";
-        case kDeleteKey:     return "\033[3~";
-        case kEndKey:        return "\033[4~";
-        case kPageUpKey:     return "\033[5~";
-        case kPageDownKey:   return "\033[6~";
+        case kUpArrowKey:    n = 'A'; goto letter;
+        case kDownArrowKey:  n = 'B'; goto letter;
+        case kRightArrowKey: n = 'C'; goto letter;
+        case kLeftArrowKey:  n = 'D'; goto letter;
+        case kHomeKey:       n = tilde[0]; goto number;
+        case kInsertKey:     n = tilde[1]; goto number;
+        case kDeleteKey:     n = tilde[2]; goto number;
+        case kEndKey:        n = tilde[3]; goto number;
+        case kPageUpKey:     n = tilde[4]; goto number;
+        case kPageDownKey:   n = tilde[5]; goto number;
         case kEnterKey:      return "\r";
     }
-    if (key >= kF1Key && key < kF1Key + 12)
-        return fkeys[key - kF1Key];
+    if (key >= kF1Key && key < kF1Key + 12) {
+        n = key - kF1Key;
+        if (n < 4) {
+            /* F1 - F4: ESC O P, or ESC [1;5P with modifiers */
+            if (mods == 1)
+                sprintf(buf, "\033O%c", 'P' + n);
+            else
+                sprintf(buf, "\033[1;%d%c", mods, 'P' + n);
+            return buf;
+        }
+        n = fnum[n];
+        goto number;
+    }
     return 0;
+
+letter:
+    if (mods == 1)
+        sprintf(buf, "\033[%c", n);
+    else
+        sprintf(buf, "\033[1;%d%c", mods, n);
+    return buf;
+number:
+    if (mods == 1)
+        sprintf(buf, "\033[%d~", n);
+    else
+        sprintf(buf, "\033[%d;%d~", n, mods);
+    return buf;
 }
+
+extern int genesis_gfx_active;          /* genesis_gfx.c: the desktop is running */
 
 /*
  * Process keyboard input and feed to TTY
@@ -957,16 +988,20 @@ void genesis_process_keyboard(void)
 {
     unsigned char ch;
     const char *seq;
-    char buf[2];
+    char buf[16];
+    unsigned long f = ControlGlobalz.keyboardFlags;
+    /* (Shift is sent only to the desktop: the shell has no use for it) */
+    int shift = (f & kShiftDown) && genesis_gfx_active;
+    int mods = 1 + (shift ? 1 : 0) + ((f & kControlDown) ? 4 : 0);
 
     ch = GetNextHardwareKeyboardChar();
     if (ch == kNoKey)
         return;
 
     if (ch >= kFirstSpecialKey) {
-        seq = special_key_sequence(ch, ControlGlobalz.keyboardFlags & kControlDown);
+        seq = special_key_sequence(ch, mods);
         if (seq) {
-            if (ControlGlobalz.keyboardFlags & kAltDown) {
+            if (f & kAltDown) {
                 buf[0] = 0x1B;          /* Alt+F4 etc.: ESC, then the key's sequence */
                 genesis_tty_input(buf, 1);
             }
@@ -975,7 +1010,28 @@ void genesis_process_keyboard(void)
         return;
     }
 
-    if (ControlGlobalz.keyboardFlags & kAltDown) {
+    if (ch == '\t' && shift && !(f & kControlDown)) {
+        seq = "\033[Z";                 /* Shift+Tab (back tab) */
+        if (f & kAltDown)
+            genesis_tty_input("\033", 1);
+        genesis_tty_input(seq, 3);
+        return;
+    }
+
+    /*
+     * Ctrl+Shift+letter is the same control character as Ctrl+letter on
+     * a terminal. The desktop tells them apart (Ctrl+Shift+S: Save As),
+     * so while it runs they are sent the way xterm can: ESC [27;6;83~
+     * (S being 83). The shell still gets the plain control character.
+     */
+    if (shift && ch >= 1 && ch <= 26 &&
+        (f & kControlDown) && !(f & kAltDown)) {
+        sprintf(buf, "\033[27;6;%d~", 'A' + ch - 1);
+        genesis_tty_input(buf, strlen(buf));
+        return;
+    }
+
+    if (f & kAltDown) {
         buf[0] = 0x1B;                  /* Alt+key sends ESC, key (like xterm) */
         buf[1] = ch;
         genesis_tty_input(buf, 2);

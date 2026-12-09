@@ -1,5 +1,5 @@
-EXEC = win
-OBJS = main.o gfx.o gfx68k.o wm.o ctl.o hw.o art.o progman.o bench.o notepad.o calc.o clock.o puzzle.o mines.o \
+EXEC = startx
+OBJS = main.o gfx.o gfx68k.o wm.o ctl.o hw.o art.o desktop.o bench.o notepad.o calc.o clock.o puzzle.o mines.o \
 	paint.o filemgr.o control.o
 
 CFLAGS += -I.
@@ -24,4 +24,4 @@ romfs:
 	$(ROMFSINST) /bin/$(EXEC)
 
 clean:
-	-rm -f $(EXEC) *.elf *.gdb *.o win-host
+	-rm -f $(EXEC) win *.elf *.gdb *.o win-host startx.gdb win.gdb

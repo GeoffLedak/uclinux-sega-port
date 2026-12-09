@@ -123,13 +123,13 @@ static int clock_proc(Win *w, int msg, int a, int b)
 			if (dh > r.b - 8) { dh = r.b - 8; dw = dh / 2; }
 			x = (r.r - (n * (dw + dw / 4) + (n / 2 - 1) * dw / 2)) / 2;
 			for (k = 0; k < n; k++) {
-				seg_digit(x, (r.b - dh) / 2, dw, dh, digs[k], C_TEAL);
+				seg_digit(x, (r.b - dh) / 2, dw, dh, digs[k], C_WHITE);
 				x += dw + dw / 4;
 				if (k == 1 || k == 3) {
 					if (k == 3 && n == 4)
 						break;
-					fill(x, r.b / 2 - dh / 4, x + dw / 5 + 1, r.b / 2 - dh / 4 + dw / 5 + 1, C_TEAL);
-					fill(x, r.b / 2 + dh / 4 - dw / 5, x + dw / 5 + 1, r.b / 2 + dh / 4 + 1, C_TEAL);
+					fill(x, r.b / 2 - dh / 4, x + dw / 5 + 1, r.b / 2 - dh / 4 + dw / 5 + 1, C_WHITE);
+					fill(x, r.b / 2 + dh / 4 - dw / 5, x + dw / 5 + 1, r.b / 2 + dh / 4 + 1, C_WHITE);
 					x += dw / 2;
 				}
 			}
@@ -143,15 +143,15 @@ static int clock_proc(Win *w, int msg, int a, int b)
 		for (i = 0; i < 60; i++) {
 			int x = cx + isin(i) * rad / 1000, y = cy - icos(i) * rad / 1000;
 			if (i % 5 == 0)
-				fill(x - 1, y - 1, x + 2, y + 2, C_TEAL);
+				fill(x - 1, y - 1, x + 2, y + 2, C_SILVER);
 			else if (rad > 30)
-				pixel(x, y, C_BLACK);
+				pixel(x, y, C_GRAY);
 		}
-		hand(cx, cy, (tm->tm_hour % 12) * 5 + tm->tm_min / 12, rad * 55 / 100, rad / 12 + 1, C_TEAL);
-		hand(cx, cy, tm->tm_min, rad * 85 / 100, rad / 14 + 1, C_TEAL);
+		hand(cx, cy, (tm->tm_hour % 12) * 5 + tm->tm_min / 12, rad * 55 / 100, rad / 12 + 1, C_WHITE);
+		hand(cx, cy, tm->tm_min, rad * 85 / 100, rad / 14 + 1, C_WHITE);
 		if (c->seconds)
 			line(cx, cy, cx + isin(tm->tm_sec) * rad * 9 / 10000,
-			     cy - icos(tm->tm_sec) * rad * 9 / 10000, C_BLACK);
+			     cy - icos(tm->tm_sec) * rad * 9 / 10000, C_ACCENT);
 		return 1;
 	case M_TIMER:
 		t = time(0);

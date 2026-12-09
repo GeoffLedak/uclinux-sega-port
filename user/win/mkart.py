@@ -15,607 +15,768 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FONT_C = os.path.join(HERE, "../../linux-2.0.x/arch/m68knommu/platform/"
                       "68000/68Katy/font_cp437_6x8.c")
 
-# icon colours: the 16 colours of the palette (see win.h), '.' = transparent
+# ---------------------------------------------------------------------------
+# The palette (Genesis 3-bit levels r, g, b), the same order as in win.h.
+# Two of them, the accent and its selection shade, are set from ACCENTS.
+PALETTE = [
+    (0, 0, 0),   # C_BLACK   views
+    (1, 1, 1),   # C_BG      windows, title bars, menus, the panel
+    (2, 2, 2),   # C_LINE    separators, outlines, button faces
+    (3, 3, 3),   # C_GRAY    disabled text, outlines, sliders
+    (5, 5, 5),   # C_SILVER  secondary text
+    (7, 7, 7),   # C_WHITE   text
+    (1, 5, 7),   # C_ACCENT  (ACCENTS[0])
+    (1, 2, 3),   # C_SELECT
+    (1, 1, 3),   # C_INDIGO  the wallpaper, dark blue in icons
+    (6, 1, 1),   # C_RED
+    (1, 5, 2),   # C_GREEN
+    (7, 6, 1),   # C_YELLOW
+    (7, 3, 0),   # C_ORANGE
+    (0, 3, 6),   # C_BLUE
+    (4, 2, 6),   # C_PURPLE
+    (0, 5, 4),   # C_TEAL
+]
+
+# accent colours: name, accent, selection
+ACCENTS = [
+    ('Blue',   (1, 5, 7), (1, 2, 3)),
+    ('Purple', (5, 3, 7), (2, 1, 3)),
+    ('Pink',   (7, 3, 5), (3, 1, 2)),
+    ('Red',    (7, 2, 2), (3, 1, 1)),
+    ('Orange', (7, 4, 1), (3, 2, 0)),
+    ('Yellow', (6, 6, 1), (2, 2, 0)),
+    ('Green',  (2, 6, 2), (1, 2, 1)),
+    ('Teal',   (0, 6, 5), (0, 2, 2)),
+]
+
+def genesis(c):
+    r, g, b = c
+    return (b << 9) | (g << 5) | (r << 1)
+
+# icon colours: palette letters, '.' = transparent. (The accent and the
+# selection shade change with the settings: icons don't use them.)
 ICON_COLOURS = {
-    'k': 0, 'm': 1, 'G': 2, 'o': 3, 'n': 4, 'p': 5, 't': 6, 's': 7,
-    'g': 8, 'r': 9, 'l': 10, 'y': 11, 'b': 12, 'f': 13, 'c': 14, 'w': 15,
+    'k': 0, 'd': 1, 'l': 2, 'g': 3, 's': 4, 'w': 5,
+    'i': 8, 'r': 9, 'G': 10, 'y': 11, 'o': 12, 'b': 13, 'p': 14, 't': 15,
 }
 
+# ---------------------------------------------------------------------------
+# Drawing icons with a few shapes (and patterns laid over them)
+
+def canvas(n=16):
+    return [['.'] * n for _ in range(n)]
+
+def put(g, x, y, c):
+    if 0 <= y < len(g) and 0 <= x < len(g[0]):
+        g[y][x] = c
+
+def rect(g, l, t, r, b, c):
+    for y in range(t, b):
+        for x in range(l, r):
+            put(g, x, y, c)
+
+def rrect(g, l, t, r, b, c, cut=1):
+    """a rectangle with its corners cut off (cut pixels along each edge)"""
+    for y in range(t, b):
+        for x in range(l, r):
+            dx = min(x - l, r - 1 - x)
+            dy = min(y - t, b - 1 - y)
+            if dx + dy >= cut:
+                put(g, x, y, c)
+
+def frame(g, l, t, r, b, c):
+    for x in range(l, r):
+        put(g, x, t, c)
+        put(g, x, b - 1, c)
+    for y in range(t, b):
+        put(g, l, y, c)
+        put(g, r - 1, y, c)
+
+def disc(g, cx, cy, rad, c):
+    for y in range(len(g)):
+        for x in range(len(g[0])):
+            if (x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 <= rad * rad:
+                put(g, x, y, c)
+
+def ring(g, cx, cy, r0, r1, c):
+    for y in range(len(g)):
+        for x in range(len(g[0])):
+            d = (x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2
+            if r0 * r0 < d <= r1 * r1:
+                put(g, x, y, c)
+
+def line(g, x0, y0, x1, y1, c):
+    dx, dy = abs(x1 - x0), -abs(y1 - y0)
+    sx, sy = (1 if x0 < x1 else -1), (1 if y0 < y1 else -1)
+    err = dx + dy
+    while True:
+        put(g, x0, y0, c)
+        if x0 == x1 and y0 == y1:
+            break
+        e2 = 2 * err
+        if e2 >= dy:
+            err += dy
+            x0 += sx
+        if e2 <= dx:
+            err += dx
+            y0 += sy
+
+def over(g, x, y, pattern):
+    """lay a pattern (rows of letters, '.' = leave) over the picture"""
+    for j, row in enumerate(pattern.strip('\n').split('\n')):
+        for i, ch in enumerate(row):
+            if ch != '.':
+                put(g, x + i, y + j, ch)
+
+def art(g):
+    return '\n'.join(''.join(r) for r in g)
+
 ICONS = {}       # 16x16
+SMALL = {}       # 8x8, for lists and tool buttons
 
-ICONS['group'] = """
-................
-.kkkkkkkkkkkkkk.
-.knnnnnnnnnnnnk.
-.kkkkkkkkkkkkkk.
-.kwwwwwwwwwwwwk.
-.kwrrwwbbwwyywk.
-.kwrrwwbbwwyywk.
-.kwwwwwwwwwwwwk.
-.kwggwwggwwggwk.
-.kwwwwwwwwwwwwk.
-.kwllwwccwwffwk.
-.kwllwwccwwffwk.
-.kwwwwwwwwwwwwk.
-.kwggwwggwwggwk.
-.kwwwwwwwwwwwwk.
-.kkkkkkkkkkkkkk.
+# ---- the application launcher: a grid of four tiles in a blue disc
+g = canvas()
+disc(g, 8, 8, 7.2, 'b')
+for x0 in (4, 9):
+    for y0 in (4, 9):
+        rect(g, x0, y0, x0 + 3, y0 + 3, 'w')
+ICONS['launcher'] = art(g)
+
+# ---- System Settings: sliders on a grey tile
+g = canvas()
+rrect(g, 1, 1, 15, 15, 'g', 2)
+for y, kx in ((4, 10), (8, 4), (12, 7)):
+    rect(g, 3, y, 13, y + 1, 's')
+    rect(g, kx, y - 1, kx + 2, y + 2, 'w')
+ICONS['control'] = art(g)
+
+# ---- folders: a dark back with a tab, a lighter front
+def folder(g, x=0, y=0):
+    rrect(g, x + 1, y + 2, x + 7, y + 5, 'i')
+    rrect(g, x + 1, y + 3, x + 15, y + 14, 'i')
+    rrect(g, x + 1, y + 5, x + 15, y + 14, 'b')
+    rect(g, x + 2, y + 5, x + 14, y + 6, 's')
+
+g = canvas()
+folder(g)
+ICONS['filemgr'] = art(g)
+
+g = canvas()
+folder(g)
+over(g, 5, 7, """
+...ww...
+..wwww..
+.wwwwww.
+..wbbw..
+..wbbw..
+""")
+ICONS['home'] = art(g)
+
+# ---- the text editor: a page and a pencil
+g = canvas()
+rect(g, 2, 1, 12, 15, 'w')
+for y, r in ((4, 10), (6, 9), (8, 10), (10, 7), (12, 8)):
+    rect(g, 4, y, r, y + 1, 'g')
+over(g, 6, 3, """
+.......r.
+......ryr
+.....oyy.
+....oyy..
+...oyy...
+..oyy....
+.ooy.....
+.sy......
+ss.......
+k........
+""")
+ICONS['notepad'] = art(g)
+
+# ---- calculator
+g = canvas()
+rrect(g, 2, 0, 14, 16, 'l')
+rect(g, 4, 2, 12, 5, 'G')
+for j in range(3):
+    for i in range(3):
+        rect(g, 4 + i * 3, 7 + j * 3, 6 + i * 3, 9 + j * 3, 'o' if (i, j) == (2, 2) else 'w')
+ICONS['calc'] = art(g)
+
+# ---- clock
+g = canvas()
+disc(g, 8, 8, 7.4, 'l')
+disc(g, 8, 8, 6.4, 'w')
+for x, y in ((8, 2), (13, 8), (8, 13), (2, 8)):
+    put(g, x if x != 8 else 7, y if y != 8 else 7, 'g')
+    put(g, x, y, 'g')
+line(g, 8, 8, 8, 4, 'k')
+line(g, 8, 8, 11, 9, 'k')
+put(g, 7, 7, 'k'); put(g, 8, 7, 'k'); put(g, 7, 8, 'k')
+line(g, 7, 9, 5, 11, 'r')
+ICONS['clock'] = art(g)
+
+# ---- paint: an artist's palette
+g = canvas()
+disc(g, 8, 8.5, 7, 's')
+disc(g, 11.5, 11.5, 2.2, '.')
+for (x, y), c in (((5, 4), 'r'), ((9, 3), 'y'), ((12, 6), 'b'), ((4, 8), 'G')):
+    rect(g, x, y, x + 2, y + 2, c)
+    put(g, x - 1 if c != 'b' else x + 2, y, c)
+ICONS['paint'] = art(g)
+
+# ---- puzzle: four tiles
+g = canvas()
+for (x, y), c in (((1, 1), 'r'), ((9, 1), 'b'), ((1, 9), 'G'), ((9, 9), 'y')):
+    rrect(g, x, y, x + 6, y + 6, c)
+over(g, 3, 3, "ww\nw.")
+over(g, 11, 3, "ww\nw.")
+over(g, 3, 11, "ww\nw.")
+over(g, 11, 11, "ww\nw.")
+ICONS['puzzle'] = art(g)
+
+# ---- mines: a mine and a flag
+g = canvas()
+for x0, y0, x1, y1 in ((7, 2, 7, 14), (1, 8, 13, 8), (3, 4, 11, 12), (11, 4, 3, 12)):
+    line(g, x0, y0, x1, y1, 'g')
+disc(g, 7.5, 8.5, 4.2, 'k')
+rect(g, 5, 6, 7, 8, 'w')
+over(g, 11, 0, """
+.rrk
+rrrk
+.rrk
+...k
+""")
+ICONS['mines'] = art(g)
+
+# ---- Read Me: a life buoy (help)
+g = canvas()
+disc(g, 8, 8, 7.4, 'w')
+for x in range(16):
+    for y in range(16):
+        dx, dy = x + 0.5 - 8, y + 0.5 - 8
+        if abs(abs(dx) - abs(dy)) < 2.2 and g[y][x] == 'w':
+            g[y][x] = 'r'
+disc(g, 8, 8, 3.4, '.')
+ring(g, 8, 8, 6.6, 7.4, 'l')
+ICONS['readme'] = art(g)
+
+# ---- System Settings pages
+g = canvas()                                     # colours: a colour wheel
+cols = ['r', 'o', 'y', 'G', 'b', 'p']
+import math
+for x in range(16):
+    for y in range(16):
+        dx, dy = x + 0.5 - 8, y + 0.5 - 8
+        if dx * dx + dy * dy <= 7.4 ** 2:
+            a = (math.atan2(dy, dx) + math.pi) / (2 * math.pi)
+            g[y][x] = cols[int(a * 6) % 6]
+disc(g, 8, 8, 2.5, 'w')
+ICONS['cp_color'] = art(g)
+
+g = canvas()                                     # the mouse
+rrect(g, 4, 3, 12, 15, 'w', 3)
+rect(g, 8, 3, 9, 8, 'g')
+rect(g, 4, 7, 12, 8, 'g')
+line(g, 8, 2, 8, 0, 'g')
+ICONS['cp_mouse'] = art(g)
+
+g = canvas()                                     # the date: a calendar page
+rrect(g, 1, 2, 15, 15, 'w')
+rect(g, 1, 2, 15, 6, 'r')
+rect(g, 4, 1, 5, 4, 'l'); rect(g, 11, 1, 12, 4, 'l')
+for j in range(3):
+    for i in range(4):
+        rect(g, 3 + i * 3, 7 + j * 2 + j, 5 + i * 3, 8 + j * 3, 'b' if (i, j) == (1, 1) else 'g')
+ICONS['cp_date'] = art(g)
+
+g = canvas()                                     # the display: a monitor
+rrect(g, 0, 1, 16, 12, 'l')
+rect(g, 1, 2, 15, 11, 'b')
+rect(g, 1, 2, 15, 3, 's')
+rect(g, 7, 12, 9, 14, 'g')
+rect(g, 4, 14, 12, 15, 'g')
+ICONS['cp_display'] = art(g)
+
+g = canvas()                                     # the wallpaper: a picture
+rrect(g, 0, 2, 16, 14, 'w')
+rect(g, 1, 3, 15, 13, 'i')
+disc(g, 11, 6, 1.6, 'y')
+over(g, 1, 7, """
+.....G........
+....GGG....G..
+...GGGGG..GGG.
+.GGGGGGGGGGGGG
+GGGGGGGGGGGGGG
+GGGGGGGGGGGGGG
+""")
+ICONS['cp_wallpaper'] = art(g)
+
+# ---- music (the player, and .vgm files)
+g = canvas()
+disc(g, 8, 8, 7.4, 'p')
+over(g, 5, 3, """
+...wwww
+...wwww
+...w..w
+...w..w
+...w..w
+.www.ww
+wwww.ww
+.ww....
+""")
+ICONS['music'] = art(g)
+
+# ---- a terminal
+g = canvas()
+rrect(g, 0, 1, 16, 15, 'l')
+rect(g, 1, 2, 15, 14, 'k')
+over(g, 3, 5, """
+w....
+.w...
+..w..
+.w...
+w..www
+""")
+ICONS['terminal'] = art(g)
+
+# ---- leaving: a power symbol
+g = canvas()
+disc(g, 8, 8, 7.4, 'r')
+ring(g, 8, 8.5, 3.0, 4.6, 'w')
+rect(g, 6, 2, 10, 6, 'r')
+rect(g, 7, 2, 9, 8, 'w')
+ICONS['leave'] = art(g)
+
+# ---- message box symbols
+g = canvas()
+disc(g, 8, 8, 7.4, 'r')
+over(g, 4, 4, """
+ww....ww
+www..www
+.wwwwww.
+..wwww..
+..wwww..
+.wwwwww.
+www..www
+ww....ww
+""")
+ICONS['mb_stop'] = art(g)
+
+g = canvas()
+disc(g, 8, 8, 7.4, 'b')
+rect(g, 7, 3, 9, 5, 'w')
+rect(g, 7, 6, 9, 13, 'w')
+ICONS['mb_info'] = art(g)
+
+g = canvas()
+disc(g, 8, 8, 7.4, 'b')
+over(g, 5, 3, """
+.wwww.
+ww..ww
+....ww
+...ww.
+..ww..
+..ww..
+......
+..ww..
+""")
+ICONS['mb_question'] = art(g)
+
+g = canvas()
+for y in range(1, 15):
+    half = (y - 1) * 7.5 / 13
+    for x in range(16):
+        if abs(x + 0.5 - 8) <= half + 0.3:
+            put(g, x, y, 'y')
+rect(g, 7, 5, 9, 11, 'k')
+rect(g, 7, 12, 9, 14, 'k')
+ICONS['mb_excl'] = art(g)
+
+# ---------------------------------------------------------------------------
+# 8x8 versions of the icons, for title bars, where shrinking them won't do
+MINI = {}
+
+MINI['notepad'] = """
+.wwwww..
+.wggw.r.
+.wwwwoy.
+.wggoyw.
+.wwoyww.
+.wgsgww.
+.wkwwww.
+........
 """
 
-ICONS['progman'] = """
-................
-kkkkkkkkkkkk....
-knnnnnnnnnnk....
-kkkkkkkkkkkk....
-kwwwkkkkkkkkkkkk
-kwwwknnnnnnnnnnk
-kwwwkkkkkkkkkkkk
-kwwwkwwwwwwwwwwk
-kwwwkwrrwwbbwwwk
-kkkkkwrrwwbbwwwk
-....kwwwwwwwwwwk
-....kwyywwllwwwk
-....kwyywwllwwwk
-....kwwwwwwwwwwk
-....kkkkkkkkkkkk
-................
+MINI['control'] = """
+.gggggg.
+gggggwgg
+gsssswsg
+ggwggggg
+gswsssgg
+gggggwgg
+gsssswsg
+.gggggg.
 """
 
-ICONS['notepad'] = """
-................
-..k.k.k.k.k.k...
-.kwkwkwkwkwkwk..
-.kssssssssssskg.
-.kwwwwwwwwwwwkg.
-.kwkkkkkkkkwwkg.
-.kwwwwwwwwwwwkg.
-.kwkkkkkkkwwwkg.
-.kwwwwwwwwwwwkg.
-.kwkkkkkkkkkwkg.
-.kwwwwwwwwwwwkg.
-.kwkkkkkwwwwwkg.
-.kwwwwwwwwwwwkg.
-.kwwwwwwwwwwwkg.
-.kkkkkkkkkkkkkg.
-..gggggggggggg..
+MINI['filemgr'] = """
+iii.....
+iiiiiiii
+bsssssss
+bbbbbbbb
+bbbbbbbb
+bbbbbbbb
+.bbbbbb.
+........
 """
 
-ICONS['calc'] = """
-..kkkkkkkkkkkk..
-..kssssssssssk..
-..kskkkkkkkkskg.
-..kskwwwwwwkskg.
-..kskwwwwkwkskg.
-..kskkkkkkkkskg.
-..kssssssssssskg
-..kswwswwswwskg.
-..kssssssssssskg
-..kswwswwsrrskg.
-..kssssssssssskg
-..kswwswwswwskg.
-..kssssssssssskg
-..kswwswwswwskg.
-..kkkkkkkkkkkkg.
-...gggggggggggg.
+MINI['calc'] = """
+.llllll.
+.lGGGGl.
+.llllll.
+.lwlwll.
+.llllll.
+.lwlwlo.
+.llllll.
+........
 """
 
-ICONS['clock'] = """
-.....kkkkkk.....
-...kkttttttkk...
-..ktwwwwkwwwtk..
-.ktwwwwwkwwwwtk.
-.ktwwwwwkwwwwtk.
-ktwwwwwwkwwwwwtk
-ktkwwwwwkwwwwktk
-ktwwwwwwkkkkwwtk
-ktwwwwwwwwwwwwtk
-ktwwwwwwwwwwwwtk
-.ktwwwwwwwwwwtk.
-.ktwwwwwwwwwwtk.
-..ktwwwwkwwwtk..
-...kkttttttkk...
-.....kkkkkk.....
-................
+MINI['clock'] = """
+..llll..
+.lwwwwl.
+lwwkwwwl
+lwwkwwwl
+lwwkkkwl
+lwwwwwwl
+.lwwwwl.
+..llll..
 """
 
-ICONS['filemgr'] = """
-................
-................
-..kkkkk.........
-.kyyyyyk........
-.kyyyyyykkkkkkk.
-.kyyyyyyyyyyyyk.
-.kyykkkkkkkkkkkk
-.kyykwwwwwwwwwwk
-.kykwkkkkkkkwwk.
-.kykwwwwwwwwwwk.
-.kkwkkkkkkkwwk..
-.kkwwwwwwwwwwk..
-.kkkkkkkkkkkkk..
-................
-................
-................
+MINI['mines'] = """
+...g..rk
+.gkkkgrk
+.kwkkk.k
+gkkkkkg.
+.kkkkk..
+.gkkkg..
+...g....
+........
 """
 
-ICONS['paint'] = """
-................
-.....kkkkkk.....
-...kksssssskk...
-..ksrrssssbbsk..
-.ksrrrsssbbbssk.
-.ksssssssssssllk
-ksyyssskkssslllk
-ksyyysk..ksssssk
-kssssk...kssssk.
-ksssssk..kssk...
-kscccssskkssk...
-ksccsssssssk....
-.kssGGsssssk....
-..kssGGsskk.....
-...kkkkkk.......
-................
+MINI['music'] = """
+..pppp..
+.ppwwwp.
+pppwppwp
+pppwppwp
+ppwwpwwp
+pwwwpwwp
+.pwppppp
+..pppp..
 """
 
-ICONS['puzzle'] = """
-kkkkkkkkkkkkkkkk
-kwwwkwwwkwwwkwwk
-kwrrkwbbkwyykwwk
-kwrrkwbbkwyykwwk
-kkkkkkkkkkkkkkkk
-kwwwkwwwkwwwkwwk
-kwllkwcckwffkwwk
-kwllkwcckwffkwwk
-kkkkkkkkkkkkkkkk
-kwwwkwwwkwwwknnk
-kwggkwmmkwppknnk
-kwggkwmmkwppknnk
-kkkkkkkkkkkkkkkk
-................
-................
-................
+MINI['readme'] = """
+..wrrw..
+.wrwwrw.
+wrw..wrw
+rw....wr
+rw....wr
+wrw..wrw
+.wrwwrw.
+..wrrw..
 """
 
-ICONS['mines'] = """
-...........rrk..
-.........rrrrk..
-......k....rrk..
-......k......k..
-..k.kkkkk.k..k..
-...kkkkkkk...k..
-..kkwwkkkkk..k..
-..kkwwkkkkk.kkk.
-kkkkkkkkkkkkk...
-..kkkkkkkkk.....
-..kkkkkkkkk.....
-...kkkkkkk......
-..k.kkkkk.k.....
-......k.........
-......k.........
-................
+MINI['terminal'] = """
+llllllll
+lkkkkkkl
+lkwkkkkl
+lkkwkkkl
+lkwkkkkl
+lkkkwwkl
+lkkkkkkl
+llllllll
 """
 
-ICONS['readme'] = """
-..kkkkkkkkk.....
-..kwwwwwwwkk....
-..kwwwwwwwkwk...
-..kwkkkkwwkkkk..
-..kwwwwwwwwwwk..
-..kwkkkkkkkkwk..
-..kwwwwwwwwwwk..
-..kwkkkkkkkwwk..
-..kwwwwwwwwwwk..
-..kwkkkkkkkkwk..
-..kwwwwwwwwwwk..
-..kwkkkkkwwwwk..
-..kwwwwwwwwwwk..
-..kkkkkkkkkkkk..
-................
-................
+MINI['launcher'] = """
+..bbbb..
+.bbbbbb.
+bbwbbwbb
+bbbbbbbb
+bbbbbbbb
+bbwbbwbb
+.bbbbbb.
+..bbbb..
 """
 
-ICONS['control'] = """
-................
-.kkkkkkkkkkkkkk.
-.kssssssssssssk.
-.kskkkkkkkkkksk.
-.kskccccccccksk.
-.kskcccbbbccksk.
-.kskccccccccksk.
-.kskkkkkkkkkksk.
-.kssssssssssssk.
-.kkkkkkkkkkkkkk.
-...ksswssswssk..
-...kskkskkskk...
-...kswsswsswsk..
-...kkkkkkkkkkk..
-................
-................
-"""
-
-ICONS['cp_color'] = """
-................
-.kkkkkkkkkkkkkk.
-.krrrrkyyyykllk.
-.krrrrkyyyykllk.
-.krrrrkyyyykllk.
-.kkkkkkkkkkkkkk.
-.kbbbbkffffkcck.
-.kbbbbkffffkcck.
-.kbbbbkffffkcck.
-.kkkkkkkkkkkkkk.
-.knnnnkmmmmkGGk.
-.knnnnkmmmmkGGk.
-.knnnnkmmmmkGGk.
-.kkkkkkkkkkkkkk.
-................
-................
-"""
-
-ICONS['cp_mouse'] = """
-.......kk.......
-.........k......
-.........k......
-.....kkkkkkk....
-....kwwwkwwwk...
-...kwwwwkwwwwk..
-...kwwwwkwwwwk..
-...kkkkkkkkkkk..
-...kwwwwwwwwwk..
-...kwwwwwwwwwk..
-...kwwwwwwwwsk..
-...kwwwwwwwwsk..
-....kwwwwwwsk...
-....kswwwwssk...
-.....kkkkkkk....
-................
-"""
-
-ICONS['cp_date'] = """
-................
-.kkkkkkkkk......
-.krrrrrrrk......
-.kkkkkkkkk......
-.kwkwkwkwk......
-.kkkkkkkkk.kkk..
-.kwkwkwkwkkwwwk.
-.kkkkkkkkkwwkwwk
-.kwkwkwkkwwwkwwk
-.kkkkkkkkwwwkkkk
-.kwkwkwkkwwwwwwk
-.kkkkkkkkkwwwwwk
-..........kwwwk.
-...........kkk..
-................
-................
-"""
-
-ICONS['cp_display'] = """
-................
-.kkkkkkkkkkkkkk.
-.kssssssssssssk.
-.kskkkkkkkkkksk.
-.kskkkkkkkkkksk.
-.kskkbbbbbbkksk.
-.kskkbwwbbbkksk.
-.kskkbbbbbbkksk.
-.kskkkkkkkkkksk.
-.kskkkkkkkkkksk.
-.kssssssssssgsk.
-.kkkkkkkkkkkkkk.
-......kkkk......
-....kkkkkkkk....
-................
-................
-"""
-
-ICONS['terminal'] = """
-................
-kkkkkkkkkkkkkkkk
-knnnnnnnnnnnnnnk
-kkkkkkkkkkkkkkkk
-kkkkkkkkkkkkkkkk
-kkwkkkkkkkkkkkkk
-kkkwkkkkkkkkkkkk
-kkkkwkkkkkkkkkkk
-kkkwkkkkkkkkkkkk
-kkwkkwwwkkkkkkkk
-kkkkkkkkkkkkkkkk
-kkkkkkkkkkkkkkkk
-kkkkkkkkkkkkkkkk
-kkkkkkkkkkkkkkkk
-kkkkkkkkkkkkkkkk
-................
-"""
-
-ICONS['music'] = """
-................
-......kkkkkkkkk.
-......kkkkkkkkk.
-......k.......k.
-......k.......k.
-......k.......k.
-......k.......k.
-......k.......k.
-......k.......k.
-......k.......k.
-....kkk.....kkk.
-...kkkk....kkkk.
-...kkkk....kkkk.
-....kk......kk..
-................
-................
-"""
-
-ICONS['mb_stop'] = """
-.....kkkkkk.....
-...kkrrrrrrkk...
-..krrrrrrrrrrk..
-.krrrwrrrrwrrrk.
-.krrwwwrrwwwrrk.
-krrrrwwwwwwrrrrk
-krrrrrwwwwrrrrrk
-krrrrrwwwwrrrrrk
-krrrrwwwwwwrrrrk
-krrrwwwrrwwwrrrk
-.krrrwrrrrwrrrk.
-.krrrrrrrrrrrrk.
-..krrrrrrrrrrk..
-...kkrrrrrrkk...
-.....kkkkkk.....
-................
-"""
-
-ICONS['mb_info'] = """
-.....kkkkkk.....
-...kkwwwwwwkk...
-..kwwwwbbwwwwk..
-.kwwwwwbbwwwwwk.
-.kwwwwwwwwwwwwk.
-kwwwwwbbbwwwwwwk
-kwwwwwwbbwwwwwwk
-kwwwwwwbbwwwwwwk
-kwwwwwwbbwwwwwwk
-kwwwwwwbbwwwwwwk
-.kwwwwwbbwwwwwk.
-.kwwwwbbbbwwwwk.
-..kwwwwwwwwwwk..
-...kkwwwwwwkk...
-.....kkkkkk.....
-................
-"""
-
-ICONS['mb_question'] = """
-.....kkkkkk.....
-...kkwwwwwwkk...
-..kwwwbbbbwwwk..
-.kwwwbbwwbbwwwk.
-.kwwwbbwwbbwwwk.
-kwwwwwwwwbbwwwwk
-kwwwwwwwbbwwwwwk
-kwwwwwwbbwwwwwwk
-kwwwwwwbbwwwwwwk
-kwwwwwwwwwwwwwwk
-.kwwwwwbbwwwwwk.
-.kwwwwwbbwwwwwk.
-..kwwwwwwwwwwk..
-...kkwwwwwwkk...
-.....kkkkkk.....
-................
-"""
-
-ICONS['mb_excl'] = """
-.......kk.......
-......kyyk......
-......kyyk......
-.....kyyyyk.....
-.....kykkyk.....
-....kyykkyyk....
-....kyykkyyk....
-...kyyykkyyyk...
-...kyyykkyyyk...
-..kyyyykkyyyyk..
-..kyyyyyyyyyyk..
-.kyyyyykkyyyyyk.
-.kyyyyykkyyyyyk.
-kyyyyyyyyyyyyyyk
-kkkkkkkkkkkkkkkk
-................
-"""
-
-SMALL = {}       # 8x8, for lists
+# ---------------------------------------------------------------------------
+# 8x8 icons
 
 SMALL['folder'] = """
-.kkk....
-kyyyk...
-kyyyykkk
-kyyyyyyk
-kyyyyyyk
-kyyyyyyk
-kkkkkkkk
+.iii....
+iiiiiiii
+bbbbbbbb
+bbbbbbbb
+bbbbbbbb
+bbbbbbbb
+.bbbbbb.
 ........
 """
 
 SMALL['file'] = """
-kkkkk...
-kwwwkk..
-kwwwwk..
-kwkkwk..
-kwwwwk..
-kwkkwk..
-kwwwwk..
-kkkkkk..
+.wwww...
+.wwwww..
+.wggwww.
+.wwwwww.
+.wgggww.
+.wwwwww.
+.wwwwww.
+........
 """
 
 SMALL['program'] = """
-kkkkkkkk
-knnnnnnk
-kkkkkkkk
-kwwwwwwk
-kwwwwwwk
-kwwwwwwk
-kkkkkkkk
+gggggggg
+gbbbbbbg
+gkkkkkkg
+gkwkkkkg
+gkkwkkkg
+gkwkwwkg
+gggggggg
+........
+"""
+
+SMALL['music'] = """
+...wwww.
+...w..w.
+...w..w.
+...w..w.
+.www.ww.
+wwww.ww.
+.ww.....
 ........
 """
 
 SMALL['up'] = """
-...k....
-..kyk...
-.kyyyk..
-kyyyyyk.
-..kyk...
-..kyk...
-..kkk...
+...w....
+..www...
+.wwwww..
+www.www.
+...w....
+...w....
+...w....
 ........
 """
 
 SMALL['mine'] = """
-...k....
-.kkkkk..
+...g....
+.gkkkg..
 .kwkkk..
-kkkkkkk.
+gkkkkkg.
 .kkkkk..
-.kkkkk..
-...k....
+.gkkkg..
+...g....
 ........
 """
 
 SMALL['flag'] = """
-...rk...
-.rrrk...
-...rk...
-....k...
-....k...
-..kkkk..
-.kkkkkk.
+...rs...
+.rrrs...
+rrrrs...
+..rrs...
+....s...
+..ssss..
+.ssssss.
 ........
 """
 
 SMALL['pencil'] = """
-......kk
-.....kyk
-....kyk.
-...kyk..
-..kyk...
-.kkk....
-.kk.....
+......rr
+.....yyr
+....yyy.
+...yyy..
+..yyy...
+.syy....
+.ss.....
 k.......
 """
 
 SMALL['brush'] = """
-.....kkk
-....kkk.
-...kkk..
-....k...
-...kk...
-..kkk...
-.kkkk...
-kkk.....
+.....ooo
+....ooo.
+...ooo..
+....s...
+...ws...
+..www...
+.wwww...
+www.....
 """
 
 SMALL['line'] = """
-k.......
-.k......
-..k.....
-...k....
-....k...
-.....k..
-......k.
-.......k
+w.......
+.w......
+..w.....
+...w....
+....w...
+.....w..
+......w.
+.......w
 """
 
 SMALL['rect'] = """
-kkkkkkkk
-k......k
-k......k
-k......k
-k......k
-k......k
-kkkkkkkk
+wwwwwwww
+w......w
+w......w
+w......w
+w......w
+w......w
+wwwwwwww
 ........
 """
 
 SMALL['frect'] = """
-kkkkkkkk
-kggggggk
-kggggggk
-kggggggk
-kggggggk
-kggggggk
-kkkkkkkk
+wwwwwwww
+wssssssw
+wssssssw
+wssssssw
+wssssssw
+wssssssw
+wwwwwwww
 ........
 """
 
 SMALL['fill'] = """
-...k....
-..kwk...
-.kwwwk..
-kwwwwwk.
-.kwwwkbb
-..kwk.bb
-...k...b
+...s....
+..sws...
+.swwws..
+swwwwws.
+.swwwsbb
+..sws.bb
+...s...b
 ........
 """
 
 SMALL['eraser'] = """
-...kkkkk
-..kwwwkk
-.kwwwkwk
-kkkkkwk.
-kwwwkk..
-kkkkk...
+...rrrrr
+..rrrrrr
+.rrrrrr.
+wwwwrr..
+wwwwr...
+wwww....
 ........
 ........
 """
 
 SMALL['picker'] = """
-......kk
-.....kkk
-....kkk.
-...kwk..
-..kwk...
-.kwk....
-.kk.....
-k.......
+......ww
+.....www
+....www.
+...wsw..
+..wsw...
+.wsw....
+.ww.....
+w.......
+"""
+
+SMALL['search'] = """
+.www....
+w...w...
+w...w...
+w...w...
+.www....
+....ww..
+.....ww.
+......w.
+"""
+
+SMALL['power'] = """
+...w....
+.w.w.w..
+w..w..w.
+w..w..w.
+w.....w.
+.w...w..
+..www...
+........
+"""
+
+SMALL['check'] = """
+........
+.......w
+......ww
+w....ww.
+ww..ww..
+.wwww...
+..ww....
+........
+"""
+
+SMALL['close'] = """
+........
+.w....w.
+..w..w..
+...ww...
+...ww...
+..w..w..
+.w....w.
+........
+"""
+
+SMALL['next'] = """
+..w.....
+...w....
+....w...
+.....w..
+....w...
+...w....
+..w.....
+........
+"""
+
+SMALL['prev'] = """
+.....w..
+....w...
+...w....
+..w.....
+...w....
+....w...
+.....w..
+........
 """
 
 # pointers: '1' black, '2' white, '.' transparent; (hot x, hot y);
-# halo = surround with white
+# halo = surround with white. The arrow and the busy pointer are black
+# with a white edge.
 POINTERS = []
 
 POINTERS.append(('arrow', 0, 0, False, """
-1...........
-11..........
-121.........
-1221........
-12221.......
-122221......
-1222221.....
-12222221....
-122222221...
-1222222221..
-12222211111.
-1221221.....
-121.1221....
-11..1221....
-1....1221...
-.....111....
+2...........
+22..........
+212.........
+2112........
+21112.......
+211112......
+2111112.....
+21111112....
+211111112...
+2111111112..
+21111122222.
+2112112.....
+212.2112....
+22..2112....
+2....2112...
+.....222....
 """))
 
 POINTERS.append(('wait', 5, 7, False, """
-11111111111
-12222222221
-.122222221.
-.121111121.
-..1211121..
-...12121...
-....121....
-....121....
-...12221...
-..1222221..
-.122212221.
-.121111121.
-12111111121
-11111111111
+22222222222
+21111111112
+.211111112.
+.212222212.
+..2122212..
+...21212...
+....212....
+....212....
+...21112...
+..2111112..
+.211121112.
+.212222212.
+21222222212
+22222222222
 """))
 
 POINTERS.append(('ibeam', 4, 7, True, """
@@ -721,6 +882,23 @@ def rows(art, size):
     return r + ['.' * size] * (size - len(r))
 
 
+def shrink(r16):
+    """16x16 -> 8x8: each 2x2 block becomes its commonest colour, or
+    transparent if half of it or more is"""
+    out = []
+    for y in range(0, 16, 2):
+        line = ''
+        for x in range(0, 16, 2):
+            block = [r16[y][x], r16[y][x + 1], r16[y + 1][x], r16[y + 1][x + 1]]
+            solid = [ch for ch in block if ch != '.']
+            if len(solid) < 3:
+                line += '.'
+                continue
+            line += max(solid, key=lambda ch: (solid.count(ch), -block.index(ch)))
+        out.append(line)
+    return out
+
+
 def load_font():
     s = open(FONT_C).read()
     body = s[s.index('{'):]
@@ -776,7 +954,23 @@ def main():
          'extern const unsigned char font_width[95];',
          'extern const unsigned char font_bits[95 * 8];',
          'extern const unsigned char font_fixed[95 * 8];', '',
+         '/* the palette (Genesis 0BGR), and the accent colours: accent, selection */',
+         'extern const unsigned short theme_palette[16];',
+         '#define ACCENTS %d' % len(ACCENTS),
+         'extern const unsigned short accent_colours[ACCENTS][2];',
+         'extern const char *const accent_names[ACCENTS];', '',
          '/* icons: one byte per pixel, colour 0 - 15 or 0xFF transparent */']
+    c.append('const unsigned short theme_palette[16] = {')
+    c.append('\t' + ', '.join('0x%03X' % genesis(p) for p in PALETTE) + ',')
+    c.append('};')
+    c.append('const unsigned short accent_colours[ACCENTS][2] = {')
+    for name, a, sel in ACCENTS:
+        c.append('\t{ 0x%03X, 0x%03X },\t/* %s */' % (genesis(a), genesis(sel), name))
+    c.append('};')
+    c.append('const char *const accent_names[ACCENTS] = {')
+    c.append('\t' + ', '.join('"%s"' % n for n, a, sel in ACCENTS) + ',')
+    c.append('};')
+    c.append('')
 
     for name, art in ICONS.items():
         px = [0xFF if ch == '.' else ICON_COLOURS[ch] for line in rows(art, 16) for ch in line]
@@ -784,6 +978,19 @@ def main():
         c.append(c_bytes(px))
         c.append('};')
         h.append('extern const unsigned char icon_%s[256];' % name)
+    # 8x8 versions for title bars, made smaller here unless drawn in MINI
+    for name, art in ICONS.items():
+        small = rows(MINI[name], 8) if name in MINI else shrink(rows(art, 16))
+        px = [0xFF if ch == '.' else ICON_COLOURS[ch] for line in small for ch in line]
+        c.append('static const unsigned char mini_%s[64] = {' % name)
+        c.append(c_bytes(px))
+        c.append('};')
+    c.append('const unsigned char *const mini_table[] = {')
+    for name in ICONS:
+        c.append('\ticon_%s, mini_%s,' % (name, name))
+    c.append('\t0, 0')
+    c.append('};')
+    h.append('extern const unsigned char *const mini_table[];	/* icon, its 8x8 version, ..., 0 */')
     for name, art in SMALL.items():
         px = [0xFF if ch == '.' else ICON_COLOURS[ch] for line in rows(art, 8) for ch in line]
         c.append('const unsigned char small_%s[64] = {' % name)

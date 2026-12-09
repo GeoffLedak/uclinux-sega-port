@@ -6,31 +6,41 @@ extern const unsigned char font_width[95];
 extern const unsigned char font_bits[95 * 8];
 extern const unsigned char font_fixed[95 * 8];
 
+/* the palette (Genesis 0BGR), and the accent colours: accent, selection */
+extern const unsigned short theme_palette[16];
+#define ACCENTS 8
+extern const unsigned short accent_colours[ACCENTS][2];
+extern const char *const accent_names[ACCENTS];
+
 /* icons: one byte per pixel, colour 0 - 15 or 0xFF transparent */
-extern const unsigned char icon_group[256];
-extern const unsigned char icon_progman[256];
+extern const unsigned char icon_launcher[256];
+extern const unsigned char icon_control[256];
+extern const unsigned char icon_filemgr[256];
+extern const unsigned char icon_home[256];
 extern const unsigned char icon_notepad[256];
 extern const unsigned char icon_calc[256];
 extern const unsigned char icon_clock[256];
-extern const unsigned char icon_filemgr[256];
 extern const unsigned char icon_paint[256];
 extern const unsigned char icon_puzzle[256];
 extern const unsigned char icon_mines[256];
 extern const unsigned char icon_readme[256];
-extern const unsigned char icon_control[256];
 extern const unsigned char icon_cp_color[256];
 extern const unsigned char icon_cp_mouse[256];
 extern const unsigned char icon_cp_date[256];
 extern const unsigned char icon_cp_display[256];
-extern const unsigned char icon_terminal[256];
+extern const unsigned char icon_cp_wallpaper[256];
 extern const unsigned char icon_music[256];
+extern const unsigned char icon_terminal[256];
+extern const unsigned char icon_leave[256];
 extern const unsigned char icon_mb_stop[256];
 extern const unsigned char icon_mb_info[256];
 extern const unsigned char icon_mb_question[256];
 extern const unsigned char icon_mb_excl[256];
+extern const unsigned char *const mini_table[];	/* icon, its 8x8 version, ..., 0 */
 extern const unsigned char small_folder[64];
 extern const unsigned char small_file[64];
 extern const unsigned char small_program[64];
+extern const unsigned char small_music[64];
 extern const unsigned char small_up[64];
 extern const unsigned char small_mine[64];
 extern const unsigned char small_flag[64];
@@ -42,6 +52,12 @@ extern const unsigned char small_frect[64];
 extern const unsigned char small_fill[64];
 extern const unsigned char small_eraser[64];
 extern const unsigned char small_picker[64];
+extern const unsigned char small_search[64];
+extern const unsigned char small_power[64];
+extern const unsigned char small_check[64];
+extern const unsigned char small_close[64];
+extern const unsigned char small_next[64];
+extern const unsigned char small_prev[64];
 
 /* mouse pointers: 4 sprite tiles each (palette 3: 1 black, 2 white) */
 #define PTR_ARROW 0

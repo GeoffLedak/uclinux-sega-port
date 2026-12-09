@@ -66,8 +66,8 @@ static int music_proc(Win *w, int msg, int a, int b)
 	switch (msg) {
 	case M_PAINT:
 		draw_icon(8, 8, icon_music, 16);
-		text(30, 8, m->pid > 0 ? "Playing:" : "Finished:", C_BLACK, F_BOLD);
-		text(30, 18, m->name, C_BLACK, F_NORMAL);
+		text(30, 8, m->pid > 0 ? "Playing:" : "Finished:", C_WHITE, F_BOLD);
+		text(30, 18, m->name, C_SILVER, F_NORMAL);
 		return 1;
 	case M_TIMER:
 		if (m->pid > 0 && kill(m->pid, 0) < 0) {
@@ -112,7 +112,6 @@ static void play_music(const char *path)
 	w = win_create(root, 90, 150, 150, 64, S_CAPTION | S_SYSMENU | S_MINBOX | S_BORDER,
 		       "Music - Playing", music_proc, m);
 	w->icon = icon_music;
-	w->bg = C_SILVER;
 	ctl_button(w, 52, 32, 44, 14, "Stop", 1, 1);
 	set_timer(w, 30);
 }
@@ -303,10 +302,10 @@ static int fm_proc(Win *w, int msg, int a, int b)
 	case M_PAINT:
 		/* the status bar */
 		win_client(w, &c);
-		fill(0, c.b - 10, c.r, c.b, C_SILVER);
-		hline(0, c.r, c.b - 10, C_BLACK);
-		sprintf(buf, "%d dir(s), %d file(s), %ld bytes", f->dirs, f->files, f->bytes);
-		text(3, c.b - 9, buf, C_BLACK, F_NORMAL);
+		fill(0, c.b - 10, c.r, c.b, C_BG);
+		hline(0, c.r, c.b - 10, C_LINE);
+		sprintf(buf, "%d folders, %d files, %ld bytes", f->dirs, f->files, f->bytes);
+		text(3, c.b - 9, buf, C_SILVER, F_NORMAL);
 		return 1;
 	case M_SIZE:
 		fm_layout(w, f);

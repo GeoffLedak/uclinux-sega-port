@@ -300,8 +300,8 @@ static int display_proc(Win *w, int msg, int a, int b)
 
 	if (msg == M_PAINT) {
 		win_client(w, &r);
-		fill(0, 0, r.r, r.b, C_WHITE);
-		text(r.r - 3 - text_w(c->buf, F_BOLD), (r.b - FONT_H) / 2, c->buf, C_BLACK, F_BOLD);
+		fill(0, 0, r.r, r.b, C_BLACK);
+		text(r.r - 3 - text_w(c->buf, F_BOLD), (r.b - FONT_H) / 2, c->buf, C_WHITE, F_BOLD);
 		return 1;
 	}
 	return def_proc(w, msg, a, b);
@@ -317,10 +317,9 @@ static int calc_proc(Win *w, int msg, int a, int b)
 	switch (msg) {
 	case M_PAINT:
 		/* the memory indicator */
-		frame(6, 25, 26, 39, C_BLACK);
-		bevel(7, 26, 25, 38, 0);
+		round_frame(6, 25, 26, 39, C_GRAY);
 		if (c->mem != 0)
-			text(13, 28, "M", C_BLACK, F_BOLD);
+			text(13, 28, "M", C_ACCENT, F_BOLD);
 		return 1;
 	case M_COMMAND:
 		if (a >= K0 && a <= KMP && b == N_CLICKED) {
@@ -375,14 +374,14 @@ static int calc_proc(Win *w, int msg, int a, int b)
 void app_calc(void)
 {
 	static const struct { const char *t; int id, col; } grid[4][6] = {
-		{ { "MC", KMC, C_RED }, { "7", K0 + 7, C_BLUE }, { "8", K0 + 8, C_BLUE },
-		  { "9", K0 + 9, C_BLUE }, { "/", KDIV, C_RED }, { "sqrt", KSQRT, C_BLUE } },
-		{ { "MR", KMR, C_RED }, { "4", K0 + 4, C_BLUE }, { "5", K0 + 5, C_BLUE },
-		  { "6", K0 + 6, C_BLUE }, { "*", KMUL, C_RED }, { "%", KPCT, C_BLUE } },
-		{ { "MS", KMS, C_RED }, { "1", K0 + 1, C_BLUE }, { "2", K0 + 2, C_BLUE },
-		  { "3", K0 + 3, C_BLUE }, { "-", KSUB, C_RED }, { "1/x", KINV, C_BLUE } },
-		{ { "M+", KMP, C_RED }, { "0", K0, C_BLUE }, { "+/-", KNEG, C_BLUE },
-		  { ".", KDOT, C_BLUE }, { "+", KADD, C_RED }, { "=", KEQ, C_RED } },
+		{ { "MC", KMC, C_ACCENT }, { "7", K0 + 7, 0 }, { "8", K0 + 8, 0 },
+		  { "9", K0 + 9, 0 }, { "/", KDIV, C_ACCENT }, { "sqrt", KSQRT, 0 } },
+		{ { "MR", KMR, C_ACCENT }, { "4", K0 + 4, 0 }, { "5", K0 + 5, 0 },
+		  { "6", K0 + 6, 0 }, { "*", KMUL, C_ACCENT }, { "%", KPCT, 0 } },
+		{ { "MS", KMS, C_ACCENT }, { "1", K0 + 1, 0 }, { "2", K0 + 2, 0 },
+		  { "3", K0 + 3, 0 }, { "-", KSUB, C_ACCENT }, { "1/x", KINV, 0 } },
+		{ { "M+", KMP, C_ACCENT }, { "0", K0, 0 }, { "+/-", KNEG, 0 },
+		  { ".", KDOT, 0 }, { "+", KADD, C_ACCENT }, { "=", KEQ, C_ACCENT } },
 	};
 	Calc *c = calloc(1, sizeof *c);
 	Win *w, *b;
@@ -395,11 +394,10 @@ void app_calc(void)
 		       "Calculator", calc_proc, c);
 	w->menu = &calc_bar;
 	w->icon = icon_calc;
-	w->bg = C_SILVER;
 	c->display = win_create(w, 6, 6, 144, 14, S_CHILD | S_BORDER, 0, display_proc, 0);
-	b = ctl_button(w, 32, 25, 38, 14, "Back", KBACK, 0); b->fg = C_RED;
-	b = ctl_button(w, 72, 25, 38, 14, "CE", KCE, 0); b->fg = C_RED;
-	b = ctl_button(w, 112, 25, 38, 14, "C", KC, 0); b->fg = C_RED;
+	b = ctl_button(w, 32, 25, 38, 14, "Back", KBACK, 0); b->fg = C_ORANGE;
+	b = ctl_button(w, 72, 25, 38, 14, "CE", KCE, 0); b->fg = C_ORANGE;
+	b = ctl_button(w, 112, 25, 38, 14, "C", KC, 0); b->fg = C_ORANGE;
 	for (r = 0; r < 4; r++)
 		for (k = 0; k < 6; k++) {
 			x = 6 + k * 24 + (k > 0 ? 4 : 0);

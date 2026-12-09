@@ -1,5 +1,7 @@
 /*
- * win.h -- a small windowing system in the style of the early 1990s
+ * win.h -- a small windowing system with a modern dark desktop: a panel
+ * along the bottom (application launcher, quick launch icons and the
+ * task manager), flat window decorations and a dark colour scheme
  *
  * gfx.c    drawing into the frame buffer (320x224, 16 colours; the screen
  *          is all or, with a margin for TVs, the top left part of it)
@@ -7,7 +9,8 @@
  * wm.c     windows, frames, menus, scroll bars, the event loop
  * ctl.c    controls (buttons, edit fields, list boxes), message boxes,
  *          the file dialog
- * the rest: Program Manager and the accessories
+ * desktop.c the wallpaper, desktop icons, panel and application launcher
+ * the rest: the applications
  */
 #ifndef WIN_H
 #define WIN_H
@@ -30,16 +33,25 @@ extern int scr_w, scr_h;		/* gfx.c */
 #define SCR_TILES	(SCR_COLS * SCR_ROWS)
 #define DIRTY_WORDS	((SCR_TILES + 31) / 32)
 
-/* the palette (the standard 16 PC colours) */
+/*
+ * The palette: a ramp of greys for the dark theme, the accent colour and
+ * its selection shade (System Settings can change those two), and
+ * colours for icons, the wallpaper and the applications.
+ */
 enum {
-	C_BLACK, C_MAROON, C_GREEN, C_OLIVE, C_NAVY, C_PURPLE, C_TEAL, C_SILVER,
-	C_GRAY, C_RED, C_LIME, C_YELLOW, C_BLUE, C_FUCHSIA, C_AQUA, C_WHITE
+	C_BLACK,	/* views: text areas, lists, edit fields */
+	C_BG,		/* windows, title bars, menus, the panel */
+	C_LINE,		/* separators, outlines, button faces */
+	C_GRAY,		/* disabled text, control outlines, scroll bar sliders */
+	C_SILVER,	/* secondary text */
+	C_WHITE,	/* text */
+	C_ACCENT,	/* focus, highlights */
+	C_SELECT,	/* selected items, hover */
+	C_INDIGO,	/* the wallpaper */
+	C_RED, C_GREEN, C_YELLOW, C_ORANGE, C_BLUE, C_PURPLE, C_TEAL
 };
-
-/* colour scheme (Control Panel can change these) */
-extern unsigned char col_desktop, col_workspace, col_title, col_title_text,
-	col_inactive, col_inactive_text, col_border, col_menu, col_hilite,
-	col_window;
+void set_accent(int i);			/* 0 - ACCENTS - 1 (art.h: accent_names) */
+extern int accent;
 
 typedef struct { short l, t, r, b; } Rect;	/* right and bottom exclusive */
 
@@ -65,16 +77,22 @@ void gfx_screen(void);				/* whole screen, origin 0, 0 */
 void mark_dirty(int l, int t, int r, int b);	/* screen coordinates */
 void copy_rect(int l, int t, int r, int b, int dx, int dy);	/* screen, may overlap */
 void fill(int l, int t, int r, int b, int c);
+void fill_span(int x0, int x1, int y, u32 cv);	/* screen row, clipped; no mark_dirty */
 void hline(int x0, int x1, int y, int c);	/* x1 exclusive */
 void vline(int x, int y0, int y1, int c);	/* y1 exclusive */
 void frame(int l, int t, int r, int b, int c);
 void pixel(int x, int y, int c);
 int  get_pixel(int x, int y);			/* screen coordinates */
 void line(int x0, int y0, int x1, int y1, int c);
-void bevel(int l, int t, int r, int b, int up);	/* white/gray 3D edge */
+/* rectangles with their corners cut off (round enough at this size) */
+void round_fill(int l, int t, int r, int b, int c);
+void round_frame(int l, int t, int r, int b, int c);
+void disc(int cx, int cy, int r, int c);	/* a filled circle */
+void chevron(int cx, int cy, int up, int c);	/* a small v or ^ */
 void xor_frame(int l, int t, int r, int b, int thick);	/* screen, dithered */
 void xor_fill(int l, int t, int r, int b);	/* invert, client coordinates */
 void draw_icon(int x, int y, const unsigned char *img, int size);
+const unsigned char *mini_icon(const unsigned char *icon);	/* 8x8 version or 0 */
 void dotted_frame(int l, int t, int r, int b);	/* focus rectangle */
 
 /* fonts: 0 = proportional, 1 = bold, 2 = fixed 6x8 */
@@ -90,6 +108,8 @@ int  char_w(int ch, int font);
 int  text_mn(int x, int y, const char *s, int c, int font);
 int  text_mn_w(const char *s, int font);
 int  mnemonic(const char *s);			/* the letter after '&', lower case */
+/* as much of s as fits in w pixels, ending in "..." if cut */
+int  text_fit(int x, int y, const char *s, int w, int c, int font);
 
 int  rect_and(Rect *a, const Rect *b);		/* a = a & b, 0 if empty */
 int  in_rect(const Rect *r, int x, int y);
@@ -130,7 +150,8 @@ typedef int (*Proc)(Win *w, int msg, int a, int b);
 enum {
 	M_CREATE = 1, M_DESTROY, M_PAINT, M_LDOWN, M_LUP, M_LDBL, M_RDOWN,
 	M_RUP, M_MOVE, M_KEY, M_COMMAND, M_TIMER, M_SIZE, M_CLOSE, M_FOCUS,
-	M_ACTIVATE, M_VSCROLL, M_HSCROLL, M_CURSOR, M_INITMENU, M_CLICK
+	M_ACTIVATE, M_VSCROLL, M_HSCROLL, M_CURSOR, M_INITMENU, M_CLICK,
+	M_HOVER			/* a = 1: the pointer came over it, 0: it left */
 };
 
 /* keys (M_KEY a): ASCII, or these */
@@ -150,8 +171,10 @@ enum {
 #define K_PGDN		0x10A
 #define K_F1		0x111		/* K_F1 + n - 1 = Fn */
 #define K_START		0x130		/* the pad's Start button */
-#define K_CTRL		0x2000		/* with arrows */
+#define K_SHIFT		0x1000		/* with arrows, Home, End, Tab ... */
+#define K_CTRL		0x2000		/* with arrows ...; Ctrl+letter is CTRL(c) */
 #define K_ALT		0x4000
+#define K_CTRL_SHIFT(c)	(K_CTRL | K_SHIFT | (c))	/* Ctrl+Shift+letter (lower case) */
 #define CTRL(c)		((c) & 0x1F)
 
 /* scroll bar codes (M_VSCROLL / M_HSCROLL a; b = position for SB_THUMB) */
@@ -171,9 +194,12 @@ enum { SB_LINEUP, SB_LINEDOWN, SB_PAGEUP, SB_PAGEDOWN, SB_THUMB, SB_TOP, SB_BOTT
 #define S_HIDDEN	0x0400
 #define S_TABSTOP	0x0800
 #define S_DISABLED	0x1000
-#define S_MDI		0x2000		/* a framed window inside another's client area */
 #define S_DEFAULT	0x4000		/* the default push button */
 #define S_DIALOG	0x8000		/* modal dialog: Tab, Enter, Esc */
+#define S_TOPMOST	0x10000		/* kept above the other windows (the panel) */
+#define S_NOACTIVATE	0x20000		/* clicking it leaves the active window be */
+#define S_NOTASK	0x40000		/* not shown in the task manager */
+#define S_POPUP		0x80000		/* closes when something else is clicked */
 #define S_OVERLAPPED	(S_CAPTION | S_SYSMENU | S_MINBOX | S_MAXBOX | S_THICK)
 
 /* window states */
@@ -197,7 +223,6 @@ typedef struct { Menu *menus; int n; } MenuBar;
 #define SC_MAXIMIZE	0x7F05
 #define SC_CLOSE	0x7F06
 #define SC_SWITCH	0x7F07
-#define SC_NEXT		0x7F08
 
 /* control notifications (M_COMMAND b) and dialog results */
 #define N_CLICKED	0
@@ -213,8 +238,7 @@ struct Win {
 	Win *parent, *child, *next;	/* child: bottom-most; next: the one above */
 	Rect r;				/* outer rectangle, parent's client coordinates */
 	Rect nr;			/* the normal rectangle while maximized */
-	short ix, iy;			/* icon position (minimized), -1 = unplaced */
-	unsigned short style;
+	unsigned int style;
 	unsigned char state;
 	signed char bg;			/* client background, -1 = the proc paints it */
 	signed char fg;			/* buttons: label colour */
@@ -225,7 +249,6 @@ struct Win {
 	Proc proc;
 	void *data;
 	Win *focus;			/* frames: the control with the keyboard */
-	Win *active;			/* MDI parents: the active child */
 	Win *owner;			/* dialogs: the window it belongs to */
 	short timer, timer_left;	/* M_TIMER every timer frames */
 	short vpos, vmax, vpage;	/* scroll bars: position 0 - max */
@@ -234,6 +257,7 @@ struct Win {
 	char done;
 	char dead;
 	char was_max;			/* minimized from maximized */
+	char hover;			/* the pointer is over it (M_HOVER) */
 };
 
 extern Win *root;			/* the desktop */
@@ -254,6 +278,7 @@ void win_set_focus(Win *w);
 Win *win_focus(void);			/* the window keys go to */
 Win *win_top(Win *w);			/* its top-level window */
 Win *win_frame(Win *w);			/* the nearest framed (captioned) window */
+void work_area(Rect *r);		/* the screen less the panel */
 void win_client(Win *w, Rect *c);	/* client area, own coordinates (0, 0, w, h) */
 void win_screen(Win *w, Rect *r);	/* outer rectangle on the screen */
 void win_client_screen(Win *w, Rect *r);
@@ -266,23 +291,22 @@ void scroll_client(Win *w, int dx, int dy);
 extern int wm_copy;	/* move what it shows; the rest is redrawn */
 void set_pointer(int shape);
 void center_window(Win *w, Win *over);
-void cascade(Win *parent);
-void tile(Win *parent);
-void arrange_icons(Win *parent);
 int  is_child_of(Win *w, Win *parent);
+int  win_shown(Win *w);			/* not hidden or minimized */
 void beep(void);
 
 void wm_init(void);
 void run(void);				/* the event loop until quit */
 void draw_icon_label(int x, int y, int w, const unsigned char *icon,
-		     const char *label, int selected, int textc);
+		     const char *label, int selected, int shadow);
 int  dialog_run(Win *dlg);		/* modal; returns dlg->result */
 void dialog_end(Win *dlg, int result);
 void pump(int idle);			/* handle the events waiting */
 void repaint_now(void);
 void busy(int on);			/* the hourglass */
-void task_list(void);
 int  popup_menu(Win *owner, Menu *m, int x, int y);	/* screen coords; returns id or 0 */
+void window_menu(Win *w, int x, int y);	/* Move, Resize, Minimize ... Close */
+extern void (*wm_changed)(void);	/* windows came, went or changed: the panel */
 
 /* ---------------- ctl.c ---------------- */
 Win *ctl_button(Win *p, int x, int y, int w, int h, const char *text, int id, int def);
@@ -317,8 +341,21 @@ int  msgbox(Win *owner, const char *title, const char *text, int flags);
 int  file_dialog(Win *owner, const char *title, char *path, int save);
 int  input_box(Win *owner, const char *title, const char *prompt, char *buf, int max);
 
+/* ---------------- desktop.c ---------------- */
+#define PANEL_H		18
+extern int panel_h;			/* PANEL_H once the panel is there */
+void desktop_start(void);
+void desktop_resize(void);		/* after the screen's size changed */
+void launcher_toggle(void);		/* the application launcher */
+void run_dialog(void);			/* run a command */
+void leave_dialog(void);		/* log out */
+void panel_update(void);		/* the task manager */
+void set_wallpaper(int i);
+extern int wallpaper;
+#define WALLPAPERS	3
+extern const char *const wallpaper_names[WALLPAPERS];
+
 /* ---------------- the applications ---------------- */
-void progman_start(void);
 void app_notepad(const char *file);
 void app_calc(void);
 void app_clock(void);
@@ -327,6 +364,7 @@ void app_paint(void);
 void app_puzzle(void);
 void app_mines(void);
 void app_control(void);
+void app_home(void);			/* the file manager at / */
 void app_readme(void);
 int  run_program(const char *path);	/* a Linux program in the background */
 void open_file(const char *path);	/* by its kind: text, music, program */

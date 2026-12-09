@@ -2,46 +2,46 @@
  * wm.c -- windows, frames, menus, scroll bars and the event loop
  *
  * Every window is a Win in a tree: the desktop (root) holds the
- * top-level windows, and windows hold controls and, in Program Manager,
- * other framed windows (S_MDI). Children are listed bottom to top.
+ * top-level windows, and windows hold controls. Children are listed
+ * bottom to top; windows with S_TOPMOST (the panel) stay above the rest.
  *
  * Drawing is by damage: invalidate() records screen rectangles and
  * repaint_now() redraws them, desktop first, then every window bottom
- * to top, each clipped to the damage (the painter's algorithm).
- * Moving and sizing show an outline, like the real thing, so that only
- * one redraw is needed at the end.
+ * to top, each clipped to the damage, and with no window drawn where
+ * one in front of it hides it.
+ *
+ * Moving a window and scrolling copy the pixels already on the screen
+ * and draw only what comes into view, so a window can be dragged about
+ * with its contents showing. Sizing shows an outline, and the window is
+ * drawn once at the end.
  */
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include "win.h"
 
-/* colour scheme */
-unsigned char col_desktop = C_SILVER, col_workspace = C_WHITE,
-	col_title = C_NAVY, col_title_text = C_WHITE,
-	col_inactive = C_WHITE, col_inactive_text = C_BLACK,
-	col_border = C_SILVER, col_menu = C_WHITE, col_hilite = C_NAVY,
-	col_window = C_WHITE;
-
-#define CAP_H		10		/* caption (plus a line under it) */
-#define MENU_H		10		/* menu bar (plus a line) */
-#define SB_W		9		/* scroll bar, with its line */
-#define CORNER		14		/* size of the corner sizing areas */
-#define ICON_W		64		/* minimized window: icon and title */
-#define ICON_H		36
+#define CAP_H		13		/* title bar */
+#define MENU_H		12		/* menu bar */
+#define SB_W		8		/* scroll bar */
+#define GRAB		3		/* sizing: this far outside the window too */
+#define CORNER		12		/* size of the corner sizing areas */
+#define BTN		11		/* title bar buttons: circles this wide */
 
 /* hit test codes */
 enum {
-	HT_NONE, HT_CLIENT, HT_CAPTION, HT_SYSMENU, HT_MIN, HT_MAX, HT_MENU,
-	HT_VSCROLL, HT_HSCROLL, HT_ICON, HT_BORDER,
+	HT_NONE, HT_CLIENT, HT_CAPTION, HT_SYSMENU, HT_MIN, HT_MAX, HT_CLOSE,
+	HT_MENU, HT_VSCROLL, HT_HSCROLL, HT_BORDER,
 	HT_LEFT, HT_RIGHT, HT_TOP, HT_BOTTOM,
 	HT_TOPLEFT, HT_TOPRIGHT, HT_BOTTOMLEFT, HT_BOTTOMRIGHT
 };
 
 Win *root, *active;
 int quit;
+int panel_h;				/* the panel's height (desktop.c) */
+void (*wm_changed)(void);		/* the panel's task manager */
 int dbl_time = 30;			/* frames between the clicks of a double click */
 int pointer_speed = 3;			/* the middle one: one pixel per mouse step */
+int accent;
 
 /* quarter pixels for each step of the mouse (and a quarter of the d-pad's
  * top speed, in quarter pixels a frame) */
@@ -56,6 +56,16 @@ void set_pointer_speed(int s)
 	pointer_speed = s;
 	hw_pointer_speed(speed_q[s]);
 }
+
+/* the accent colour: just two palette entries, so nothing is redrawn */
+void set_accent(int i)
+{
+	if (i < 0 || i >= ACCENTS)
+		i = 0;
+	accent = i;
+	hw_palette(C_ACCENT, 2, accent_colours[i]);
+}
+
 int swap_buttons;			/* A = right, B = left */
 static Win *modal;			/* the dialog that has to be answered */
 static Win *capture;			/* gets the mouse until the button is up */
@@ -75,19 +85,24 @@ static unsigned long last_click_time;
 static Win *menu_owner;
 static int menu_cur = -1;
 
+/* the pointer is over this window; over this title bar button */
+static Win *hover_win;
+static Win *cap_hover_win;
+static int cap_hover_ht;
+
+static void changed(Win *w)
+{
+	if (wm_changed && w && w->parent == root && !(w->style & S_NOTASK))
+		wm_changed();
+}
+
 /* ---------------------------------------------------------------- */
 /* Geometry                                                          */
 /* ---------------------------------------------------------------- */
 
 static int bsize(Win *w)
 {
-	if (w->style & S_THICK)
-		return 3;
-	if (w->style & S_DLGFRAME)
-		return 4;
-	if (w->style & (S_BORDER | S_CAPTION))
-		return 1;
-	return 0;
+	return (w->style & (S_CAPTION | S_BORDER | S_THICK | S_DLGFRAME)) ? 1 : 0;
 }
 
 /* the parts of a window, relative to its top left corner */
@@ -100,11 +115,11 @@ static void layout(Win *w, Layout *l)
 	memset(l, 0, sizeof *l);
 	if (w->style & S_CAPTION) {
 		set_rect(&l->cap, b, b, W - b, b + CAP_H);
-		y += CAP_H + 1;
+		y += CAP_H;
 	}
 	if (w->menu) {
 		set_rect(&l->menu, b, y, W - b, y + MENU_H);
-		y += MENU_H + 1;
+		y += MENU_H;
 	}
 	set_rect(&l->client, b, y, W - b, H - b);
 	if (w->style & S_VSCROLL) {
@@ -159,10 +174,7 @@ void win_screen(Win *w, Rect *r)
 		return;
 	}
 	client_origin(w->parent, &x, &y);
-	if (w->state == W_MIN)
-		set_rect(r, x + w->ix, y + w->iy, x + w->ix + ICON_W, y + w->iy + ICON_H);
-	else
-		set_rect(r, x + w->r.l, y + w->r.t, x + w->r.r, y + w->r.b);
+	set_rect(r, x + w->r.l, y + w->r.t, x + w->r.r, y + w->r.b);
 }
 
 void win_client_screen(Win *w, Rect *r)
@@ -173,6 +185,11 @@ void win_client_screen(Win *w, Rect *r)
 	client_origin(w, &x, &y);
 	win_client(w, &c);
 	set_rect(r, x, y, x + c.r, y + c.b);
+}
+
+void work_area(Rect *r)
+{
+	set_rect(r, 0, 0, SCR_W, SCR_H - panel_h);
 }
 
 Win *win_top(Win *w)
@@ -197,19 +214,22 @@ int is_child_of(Win *w, Win *p)
 	return 0;
 }
 
+int win_shown(Win *w)
+{
+	return !(w->style & S_HIDDEN) && w->state != W_MIN;
+}
+
 static int visible(Win *w)
 {
 	for (; w; w = w->parent)
-		if (w->style & S_HIDDEN)
+		if (!win_shown(w))
 			return 0;
 	return 1;
 }
 
-static int is_active(Win *w)
+static int sizable(Win *w)
 {
-	if (w->style & S_MDI)
-		return w->parent->active == w && win_top(w) == active;
-	return w == active;
+	return (w->style & S_THICK) && w->state == W_NORMAL;
 }
 
 /* ---------------------------------------------------------------- */
@@ -260,6 +280,8 @@ void invalidate(Win *w)
 {
 	Rect r;
 
+	if (w->state == W_MIN)
+		return;			/* (not on the screen) */
 	win_screen(w, &r);
 	invalidate_screen(&r);
 }
@@ -300,35 +322,44 @@ static void wrap_label(const char *s, int maxw, char out[2][40])
 	strcpy(out[1], s + cut + 1);
 }
 
-/* an icon with its title under it, centred in a cell w wide */
+/* an icon with its title under it, centred in a cell w wide; shadow:
+ * the text has a dark shadow (on the wallpaper) */
 void draw_icon_label(int x, int y, int w, const unsigned char *icon,
-		     const char *label, int selected, int textc)
+		     const char *label, int selected, int shadow)
 {
 	char lines[2][40];
-	int i, tw;
+	int i, tw, n;
 
+	wrap_label(label, w + 6, lines);
+	n = lines[1][0] ? 2 : 1;
+	if (selected) {
+		int mw = 20;
+		for (i = 0; i < n; i++) {
+			tw = text_w(lines[i], F_NORMAL) + 4;
+			if (tw > mw)
+				mw = tw;
+		}
+		round_fill(x + (w - mw) / 2, y - 1, x + (w + mw) / 2, y + 19 + n * 9, C_SELECT);
+	}
 	if (icon)
 		draw_icon(x + (w - 16) / 2, y, icon, 16);
-	wrap_label(label, w + 6, lines);
-	for (i = 0; i < 2 && lines[i][0]; i++) {
+	for (i = 0; i < n; i++) {
 		tw = text_w(lines[i], F_NORMAL);
-		if (selected)
-			fill(x + (w - tw) / 2 - 1, y + 18 + i * 9, x + (w + tw) / 2 + 1,
-			     y + 18 + i * 9 + 9, col_hilite);
-		text(x + (w - tw) / 2, y + 18 + i * 9, lines[i],
-		     selected ? C_WHITE : textc, F_NORMAL);
+		if (shadow && !selected)
+			text(x + (w - tw) / 2 + 1, y + 19 + i * 9, lines[i], C_BLACK, F_NORMAL);
+		text(x + (w - tw) / 2, y + 18 + i * 9, lines[i], C_WHITE, F_NORMAL);
 	}
 }
 
 /*
- * Painting without overdraw. A window with a background colour (and not
- * minimized) covers its whole rectangle: its frame and background are
- * drawn edge to edge. So going through a window's children from the top
- * down, each such child takes its part of the area away from the
- * windows below it, and what is left at the end is all the parent itself
- * has to paint. Children without a background (controls, minimized
- * icons) are see-through: they get the area left when it's their turn,
- * and are painted after what is under them.
+ * Painting without overdraw. A window with a background colour covers
+ * its whole rectangle: its frame and background are drawn edge to edge.
+ * So going through a window's children from the top down, each such
+ * child takes its part of the area away from the windows below it, and
+ * what is left at the end is all the parent itself has to paint.
+ * Children without a background (controls) are see-through: they get
+ * the area left when it's their turn, and are painted after what is
+ * under them.
  *
  * The pieces are rectangles; if there are too many, the window falls
  * back to plain painting from the bottom up.
@@ -347,7 +378,7 @@ typedef struct {
 
 static int opaque(Win *w)
 {
-	return w->bg >= 0 && w->state != W_MIN;
+	return w->bg >= 0;
 }
 
 /* take s away from g; 0 if g gets too big */
@@ -403,7 +434,7 @@ static void paint_client(Win *w, const Rect *c, int ox, int oy)
 	int n = 0, i, j, base = npieces;
 
 	for (ch = w->child; ch; ch = ch->next)
-		if (!(ch->style & S_HIDDEN)) {
+		if (win_shown(ch)) {
 			if (n == MAXKIDS)
 				goto fallback;
 			kids[n++] = ch;
@@ -453,19 +484,11 @@ static void paint_win(Win *w, const Rect *area)
 	Rect a, c;
 	int ox, oy;
 
-	if (w->style & S_HIDDEN)
+	if (!win_shown(w))
 		return;
 	win_screen(w, &a);
 	if (!rect_and(&a, area))
 		return;
-	if (w->state == W_MIN) {
-		Rect r;
-		win_screen(w, &r);
-		gfx_set(r.l, r.t, &a);
-		draw_icon_label(0, 0, ICON_W, w->icon ? w->icon : icon_progman,
-				w->text, is_active(w), C_BLACK);
-		return;
-	}
 	win_client_screen(w, &c);
 	if (w->parent && (a.l < c.l || a.t < c.t || a.r > c.r || a.b > c.b)) {
 		/* the frame (unless it's all inside the client area) */
@@ -495,92 +518,105 @@ void repaint_now(void)
 /* Drawing the frame                                                 */
 /* ---------------------------------------------------------------- */
 
-static void triangle(int cx, int y, int rows, int up, int c)
-{
-	int i;
+static int caption_pressed = HT_NONE;	/* button held down */
+static Win *caption_pressed_win;
 
-	for (i = 0; i < rows; i++) {
-		int half = up ? i : rows - 1 - i;
-		hline(cx - half, cx + half + 1, y + i, c);
+/* the title bar buttons, from the right: close, maximize, minimize */
+static int cap_button_x(Win *w, const Layout *l, int what)
+{
+	int x = l->cap.r - 3 - BTN;
+
+	if (what == HT_CLOSE)
+		return x;
+	if (w->style & S_MAXBOX) {
+		x -= BTN + 2;
+		if (what == HT_MAX)
+			return x;
 	}
+	return x - (BTN + 2);
 }
 
-/* a caption button: what = HT_SYSMENU, HT_MIN or HT_MAX */
-static void caption_button(Win *w, int x, int y, int what, int pressed)
+static int has_cap_button(Win *w, int what)
 {
-	int d = pressed ? 1 : 0;
+	switch (what) {
+	case HT_CLOSE: return (w->style & S_SYSMENU) != 0;
+	case HT_MAX: return (w->style & S_MAXBOX) != 0;
+	case HT_MIN: return (w->style & S_MINBOX) != 0;
+	}
+	return 0;
+}
 
-	fill(x, y, x + CAP_H, y + CAP_H, C_SILVER);
-	if (what == HT_SYSMENU) {
-		if (w->style & S_MDI) {
-			fill(x + 2, y + 4, x + 7, y + 6, C_WHITE);
-			hline(x + 3, x + 8, y + 6, C_GRAY);
-			vline(x + 7, y + 5, y + 6, C_GRAY);
-		} else {
-			fill(x + 1, y + 4, x + 8, y + 6, C_WHITE);
-			hline(x + 2, x + 9, y + 6, C_GRAY);
-			vline(x + 8, y + 5, y + 6, C_GRAY);
+static void caption_button(Win *w, const Layout *l, int what)
+{
+	int x = cap_button_x(w, l, what), y = l->cap.t + 1, cx = x + BTN / 2, cy = y + BTN / 2;
+	int hot = (cap_hover_win == w && cap_hover_ht == what);
+	int down = (caption_pressed_win == w && caption_pressed == what);
+	int c = (w == active) ? C_WHITE : C_GRAY, i;
+
+	if (down || hot) {
+		/* a circle behind it: red for close */
+		disc(cx, cy, BTN / 2, what == HT_CLOSE ? C_RED : down ? C_GRAY : C_LINE);
+		c = C_WHITE;
+	}
+	switch (what) {
+	case HT_CLOSE:
+		for (i = -3; i <= 3; i++) {
+			pixel(cx + i, cy + i, c);
+			pixel(cx + i, cy - i, c);
 		}
-		return;
+		break;
+	case HT_MAX:
+		if (w->state == W_MAX) {
+			/* restore: a small diamond */
+			for (i = 0; i < 4; i++) {
+				pixel(cx - 3 + i, cy - i, c);
+				pixel(cx + 3 - i, cy - i, c);
+				pixel(cx - 3 + i, cy + i, c);
+				pixel(cx + 3 - i, cy + i, c);
+			}
+		} else
+			chevron(cx, cy - 2, 1, c);
+		break;
+	case HT_MIN:
+		chevron(cx, cy - 1, 0, c);
+		break;
 	}
-	bevel(x, y, x + CAP_H, y + CAP_H, !pressed);
-	if (what == HT_MIN)
-		triangle(x + 5 + d, y + 4 + d, 3, 0, C_BLACK);
-	else if (w->state == W_MAX) {
-		triangle(x + 5 + d, y + 1 + d, 3, 1, C_BLACK);
-		triangle(x + 5 + d, y + 5 + d, 3, 0, C_BLACK);
-	} else
-		triangle(x + 5 + d, y + 3 + d, 3, 1, C_BLACK);
 }
+
+/* a slider's place: t (from the start of the track) and length */
+static void thumb(int len, int pos, int max, int page, int *t, int *tl)
+{
+	if (page < 1)
+		page = 1;
+	*tl = (int)((long)len * page / (max + page));
+	if (*tl < 8)
+		*tl = 8;
+	if (*tl > len)
+		*tl = len;
+	*t = max > 0 ? (int)((long)(len - *tl) * pos / max) : 0;
+}
+
+static Win *sb_drag_win;		/* (its slider is drawn lit) */
+static int sb_drag_vert;
 
 static void draw_scrollbar(Win *w, const Rect *r, int vert)
 {
 	int pos = vert ? w->vpos : w->hpos, max = vert ? w->vmax : w->hmax;
-	int len, t;
+	int page = vert ? w->vpage : w->hpage, t, tl;
+	int c = (sb_drag_win == w && sb_drag_vert == vert) ? C_ACCENT : C_GRAY;
 
+	fill(r->l, r->t, r->r, r->b, C_BLACK);
 	if (vert) {
-		vline(r->l, r->t, r->b, C_BLACK);
-		fill(r->l + 1, r->t, r->r, r->b, C_SILVER);
-		/* arrows */
-		bevel(r->l + 1, r->t, r->r, r->t + 8, 1);
-		triangle(r->l + 4, r->t + 2, 3, 1, max > 0 ? C_BLACK : C_GRAY);
-		hline(r->l + 1, r->r, r->t + 8, C_BLACK);
-		bevel(r->l + 1, r->b - 8, r->r, r->b, 1);
-		triangle(r->l + 4, r->b - 6, 3, 0, max > 0 ? C_BLACK : C_GRAY);
-		hline(r->l + 1, r->r, r->b - 9, C_BLACK);
-		len = r->b - r->t - 18;
-		if (max > 0 && len >= 8) {
-			t = r->t + 9 + (int)((long)(len - 8) * pos / max);
-			frame(r->l + 1, t - 1, r->r, t + 9, C_BLACK);
-			fill(r->l + 1, t, r->r, t + 8, C_SILVER);
-			bevel(r->l + 1, t, r->r, t + 8, 1);
+		vline(r->l, r->t, r->b, C_LINE);
+		if (max > 0) {
+			thumb(r->b - r->t - 2, pos, max, page, &t, &tl);
+			round_fill(r->l + 2, r->t + 1 + t, r->r - 1, r->t + 1 + t + tl, c);
 		}
 	} else {
-		hline(r->l, r->r, r->t, C_BLACK);
-		fill(r->l, r->t + 1, r->r, r->b, C_SILVER);
-		bevel(r->l, r->t + 1, r->l + 8, r->b, 1);
-		/* left arrow */
-		{
-			int i;
-			int c = max > 0 ? C_BLACK : C_GRAY;
-			for (i = 0; i < 3; i++)
-				vline(r->l + 3 + i, r->t + 5 - i, r->t + 6 + i, c);
-		}
-		vline(r->l + 8, r->t + 1, r->b, C_BLACK);
-		bevel(r->r - 8, r->t + 1, r->r, r->b, 1);
-		{
-			int i;
-			int c = max > 0 ? C_BLACK : C_GRAY;
-			for (i = 0; i < 3; i++)
-				vline(r->r - 3 - i, r->t + 5 - i, r->t + 6 + i, c);
-		}
-		vline(r->r - 9, r->t + 1, r->b, C_BLACK);
-		len = r->r - r->l - 18;
-		if (max > 0 && len >= 8) {
-			t = r->l + 9 + (int)((long)(len - 8) * pos / max);
-			frame(t - 1, r->t + 1, t + 9, r->b, C_BLACK);
-			fill(t, r->t + 1, t + 8, r->b, C_SILVER);
-			bevel(t, r->t + 1, t + 8, r->b, 1);
+		hline(r->l, r->r, r->t, C_LINE);
+		if (max > 0) {
+			thumb(r->r - r->l - 2, pos, max, page, &t, &tl);
+			round_fill(r->l + 1 + t, r->t + 2, r->l + 1 + t + tl, r->b - 1, c);
 		}
 	}
 }
@@ -591,117 +627,89 @@ static void menu_item_rect(Win *w, int i, Rect *r)	/* window coordinates */
 	int k, x;
 
 	layout(w, &l);
-	x = l.menu.l + 1;
+	x = l.menu.l + 2;
 	for (k = 0; k < i; k++)
-		x += text_mn_w(w->menu->menus[k].title, F_BOLD) + 8;
-	set_rect(r, x, l.menu.t, x + text_mn_w(w->menu->menus[i].title, F_BOLD) + 8, l.menu.b);
+		x += text_mn_w(w->menu->menus[k].title, F_NORMAL) + 10;
+	set_rect(r, x, l.menu.t, x + text_mn_w(w->menu->menus[i].title, F_NORMAL) + 10, l.menu.b);
 }
-
-static int caption_pressed = HT_NONE;	/* button held down */
-static Win *caption_pressed_win;
 
 /* does r (in drawing coordinates) touch what is being drawn? */
 static int in_clip(const Rect *r)
 {
 	return org_x + r->l < clip.r && org_x + r->r > clip.l &&
-	       org_y + r->t < clip.b && org_y + r->b + 1 > clip.t;
+	       org_y + r->t < clip.b && org_y + r->b > clip.t;
 }
 
 static void draw_nc(Win *w)
 {
 	int W = w->r.r - w->r.l, H = w->r.b - w->r.t, b = bsize(w);
-	int act = is_active(w), i, x0, x1, tw;
+	int act = (w == active), i, x0, x1, tw;
 	Layout l;
 
 	layout(w, &l);
 	if (b) {
-		frame(0, 0, W, H, C_BLACK);
-		if (w->style & (S_THICK | S_DLGFRAME)) {
-			int band = (w->style & S_THICK) ? col_border
-				   : act ? col_title : col_inactive;
-			for (i = 1; i < b - 1; i++)
-				frame(i, i, W - i, H - i, band);
-			frame(b - 1, b - 1, W - b + 1, H - b + 1, C_BLACK);
+		int c = act ? C_GRAY : C_LINE;
+		if (w->style & S_CHILD) {
+			/* a field: lit up while it has the keyboard */
+			Win *f = win_frame(w->parent);
+			c = (f && f->focus == w && win_top(f) == active) ? C_ACCENT : C_GRAY;
 		}
-		if (w->style & S_THICK) {
-			/* the marks between the corner and the side sizing areas */
-			int c = CORNER;
-			vline(c, 0, b, C_BLACK);
-			vline(W - 1 - c, 0, b, C_BLACK);
-			vline(c, H - b, H, C_BLACK);
-			vline(W - 1 - c, H - b, H, C_BLACK);
-			hline(0, b, c, C_BLACK);
-			hline(0, b, H - 1 - c, C_BLACK);
-			hline(W - b, W, c, C_BLACK);
-			hline(W - b, W, H - 1 - c, C_BLACK);
-		}
+		frame(0, 0, W, H, c);
 	}
 	if ((w->style & S_CAPTION) && in_clip(&l.cap)) {
-		x0 = l.cap.l;
-		x1 = l.cap.r;
-		if (w->style & S_SYSMENU) {
-			caption_button(w, x0, l.cap.t, HT_SYSMENU, 0);
-			vline(x0 + CAP_H, l.cap.t, l.cap.b, C_BLACK);
-			x0 += CAP_H + 1;
+		const unsigned char *mini = w->icon ? mini_icon(w->icon) : 0;
+		x0 = l.cap.l + 4;
+		x1 = l.cap.r - 3;
+		fill(l.cap.l, l.cap.t, l.cap.r, l.cap.b, C_BG);
+		if (mini) {
+			draw_icon(x0, l.cap.t + 3, mini, 8);
+			x0 += 11;
 		}
-		if (w->style & S_MAXBOX) {
-			caption_button(w, x1 - CAP_H, l.cap.t, HT_MAX,
-				       caption_pressed_win == w && caption_pressed == HT_MAX);
-			vline(x1 - CAP_H - 1, l.cap.t, l.cap.b, C_BLACK);
-			x1 -= CAP_H + 1;
-		}
-		if (w->style & S_MINBOX) {
-			caption_button(w, x1 - CAP_H, l.cap.t, HT_MIN,
-				       caption_pressed_win == w && caption_pressed == HT_MIN);
-			vline(x1 - CAP_H - 1, l.cap.t, l.cap.b, C_BLACK);
-			x1 -= CAP_H + 1;
-		}
-		fill(x0, l.cap.t, x1, l.cap.b, act ? col_title : col_inactive);
-		tw = text_w(w->text, F_BOLD);
+		for (i = HT_MIN; i <= HT_CLOSE; i++)
+			if (has_cap_button(w, i)) {
+				caption_button(w, &l, i);
+				if (cap_button_x(w, &l, i) - 3 < x1)
+					x1 = cap_button_x(w, &l, i) - 3;
+			}
+		tw = text_w(w->text, F_NORMAL);
 		{
-			Rect save = clip, c;
-			int ox = org_x, oy = org_y;
-			set_rect(&c, org_x + x0, org_y + l.cap.t, org_x + x1, org_y + l.cap.b);
-			rect_and(&c, &save);
-			gfx_set(ox, oy, &c);
-			text(tw <= x1 - x0 ? (x0 + x1 - tw) / 2 : x0 + 2, l.cap.t + 1,
-			     w->text, act ? col_title_text : col_inactive_text, F_BOLD);
-			gfx_set(ox, oy, &save);
+			/* centred in the title bar if it fits there */
+			int cx = (l.cap.l + l.cap.r - tw) / 2;
+			if (cx < x0 || cx + tw > x1)
+				cx = x0;
+			text_fit(cx, l.cap.t + 3, w->text, x1 - cx, act ? C_WHITE : C_GRAY, F_NORMAL);
 		}
-		hline(l.cap.l, l.cap.r, l.cap.b, C_BLACK);
 	}
 	if (w->menu && in_clip(&l.menu)) {
-		fill(l.menu.l, l.menu.t, l.menu.r, l.menu.b, col_menu);
+		fill(l.menu.l, l.menu.t, l.menu.r, l.menu.b, C_BG);
 		for (i = 0; i < w->menu->n; i++) {
 			Rect r;
-			int hi = (menu_owner == w && menu_cur == i);
 			menu_item_rect(w, i, &r);
-			if (hi)
-				fill(r.l, r.t, r.r, r.b, col_hilite);
-			text_mn(r.l + 4, r.t + 1, w->menu->menus[i].title,
-				hi ? C_WHITE : C_BLACK, F_BOLD);
+			if (menu_owner == w && menu_cur == i)
+				round_fill(r.l, r.t, r.r, r.b - 1, C_SELECT);
+			text_mn(r.l + 5, r.t + 2, w->menu->menus[i].title, C_WHITE, F_NORMAL);
 		}
-		hline(l.menu.l, l.menu.r, l.menu.b, C_BLACK);
 	}
 	if ((w->style & S_VSCROLL) && in_clip(&l.vsb))
 		draw_scrollbar(w, &l.vsb, 1);
 	if ((w->style & S_HSCROLL) && in_clip(&l.hsb))
 		draw_scrollbar(w, &l.hsb, 0);
 	if ((w->style & S_VSCROLL) && (w->style & S_HSCROLL))
-		fill(l.vsb.l, l.vsb.b, l.vsb.r, l.hsb.b, C_SILVER);
+		fill(l.vsb.l, l.vsb.b, l.vsb.r, l.hsb.b, C_BLACK);
 }
 
-static int nc_hit(Win *w, int x, int y)		/* window coordinates */
+/* window coordinates; sizable windows answer a little outside too */
+static int nc_hit(Win *w, int x, int y)
 {
-	int W = w->r.r - w->r.l, H = w->r.b - w->r.t, b = bsize(w);
+	int W = w->r.r - w->r.l, H = w->r.b - w->r.t, b = bsize(w), i;
+	int out = x < 0 || y < 0 || x >= W || y >= H;
 	Layout l;
 
-	if (x < 0 || y < 0 || x >= W || y >= H)
-		return HT_NONE;
-	if ((w->style & S_THICK) && w->state != W_MAX &&
-	    (x < b || y < b || x >= W - b || y >= H - b)) {
+	if (sizable(w) && (out || x < b || y < b || x >= W - b || y >= H - b)) {
 		int left = x < CORNER, right = x >= W - CORNER;
 		int top = y < CORNER, bottom = y >= H - CORNER;
+		if (x < -GRAB || y < -GRAB || x >= W + GRAB || y >= H + GRAB)
+			return HT_NONE;
 		if (top && left) return HT_TOPLEFT;
 		if (top && right) return HT_TOPRIGHT;
 		if (bottom && left) return HT_BOTTOMLEFT;
@@ -711,20 +719,18 @@ static int nc_hit(Win *w, int x, int y)		/* window coordinates */
 		if (y < b) return HT_TOP;
 		return HT_BOTTOM;
 	}
+	if (out)
+		return HT_NONE;
 	layout(w, &l);
 	if (in_rect(&l.client, x, y))
 		return HT_CLIENT;
 	if (in_rect(&l.cap, x, y)) {
-		int x1 = l.cap.r;
-		if ((w->style & S_SYSMENU) && x < l.cap.l + CAP_H + 1)
+		for (i = HT_MIN; i <= HT_CLOSE; i++)
+			if (has_cap_button(w, i) && x >= cap_button_x(w, &l, i) - 1 &&
+			    x < cap_button_x(w, &l, i) + BTN + 1)
+				return i;
+		if ((w->style & S_SYSMENU) && w->icon && mini_icon(w->icon) && x < l.cap.l + 14)
 			return HT_SYSMENU;
-		if (w->style & S_MAXBOX) {
-			if (x >= x1 - CAP_H)
-				return HT_MAX;
-			x1 -= CAP_H + 1;
-		}
-		if ((w->style & S_MINBOX) && x >= x1 - CAP_H && x < x1)
-			return HT_MIN;
 		return HT_CAPTION;
 	}
 	if (w->menu && in_rect(&l.menu, x, y))
@@ -743,19 +749,18 @@ static Win *find_hit(Win *w, int x, int y, int *ht)
 	Rect r;
 
 	for (c = w->child; c; c = c->next) {
-		if (c->style & S_HIDDEN)
+		if (!win_shown(c))
 			continue;
 		win_screen(c, &r);
 		if (in_rect(&r, x, y))
 			found = c;
+		else if (sizable(c) && x >= r.l - GRAB && x < r.r + GRAB &&
+			 y >= r.t - GRAB && y < r.b + GRAB)
+			found = c;		/* (just outside its edge) */
 	}
 	if (!found) {
 		*ht = HT_CLIENT;
 		return w;
-	}
-	if (found->state == W_MIN) {
-		*ht = HT_ICON;
-		return found;
 	}
 	win_screen(found, &r);
 	*ht = nc_hit(found, x - r.l, y - r.t);
@@ -787,26 +792,30 @@ static void unlink_win(Win *w)
 	w->next = 0;
 }
 
+/* on top of its siblings (but below the S_TOPMOST ones, unless it is one) */
 static void link_top(Win *w)
 {
 	Win **pp;
 
 	for (pp = &w->parent->child; *pp; pp = &(*pp)->next)
-		;
+		if (((*pp)->style & S_TOPMOST) && !(w->style & S_TOPMOST))
+			break;
+	w->next = *pp;
 	*pp = w;
-	w->next = 0;
 }
 
-/* move r onto the screen, and if it is too big and can be sized, make
- * it smaller */
+/* move r into the work area, and if it is too big and can be sized,
+ * make it smaller */
 static void fit_screen(Rect *r, int sizable)
 {
 	int wd = r->r - r->l, ht = r->b - r->t, x = r->l, y = r->t;
+	Rect wa;
 
-	if (sizable && wd > SCR_W) wd = SCR_W;
-	if (sizable && ht > SCR_H) ht = SCR_H;
-	if (x + wd > SCR_W) x = SCR_W - wd;
-	if (y + ht > SCR_H) y = SCR_H - ht;
+	work_area(&wa);
+	if (sizable && wd > wa.r) wd = wa.r;
+	if (sizable && ht > wa.b) ht = wa.b;
+	if (x + wd > wa.r) x = wa.r - wd;
+	if (y + ht > wa.b) y = wa.b - ht;
 	if (x < 0) x = 0;
 	if (y < 0) y = 0;
 	set_rect(r, x, y, x + wd, y + ht);
@@ -821,12 +830,11 @@ Win *win_create(Win *parent, int x, int y, int wd, int ht, int style,
 		return 0;
 	w->parent = parent;
 	set_rect(&w->r, x, y, x + wd, y + ht);
-	if (parent == root)
+	if (parent == root && !(style & S_TOPMOST))
 		fit_screen(&w->r, style & S_THICK);	/* (a small screen) */
 	w->nr = w->r;
-	w->ix = w->iy = -1;
 	w->style = style;
-	w->bg = (style & S_CHILD) ? -1 : col_window;
+	w->bg = (style & S_CHILD) ? -1 : C_BG;
 	if (title) {
 		strncpy(w->text, title, sizeof w->text - 1);
 	}
@@ -836,16 +844,11 @@ Win *win_create(Win *parent, int x, int y, int wd, int ht, int style,
 		link_top(w);
 	send(w, M_CREATE, 0, 0);
 	if (parent && !(style & S_HIDDEN)) {
-		if (parent == root)
+		if (parent == root && !(style & S_NOACTIVATE))
 			win_activate(w);
-		else if (style & S_MDI) {
-			Win *old = parent->active;
-			parent->active = w;
-			if (old)
-				invalidate(old);
-		}
 		invalidate(w);
 	}
+	changed(w);
 	return w;
 }
 
@@ -854,12 +857,8 @@ static Win *next_to_activate(Win *except)
 	Win *c, *best = 0;
 
 	for (c = root->child; c; c = c->next)
-		if (c != except && !c->dead && !(c->style & S_HIDDEN))
+		if (c != except && !c->dead && win_shown(c) && !(c->style & S_NOACTIVATE))
 			best = c;		/* the top-most */
-	/* prefer a window that isn't an icon */
-	for (c = root->child; c; c = c->next)
-		if (c != except && !c->dead && !(c->style & S_HIDDEN) && c->state != W_MIN)
-			best = c;
 	return best;
 }
 
@@ -882,27 +881,22 @@ void win_destroy(Win *w)
 		unlink_win(w);
 	if (capture && is_child_of(capture, w))
 		capture = 0;
-	if (p && p->active == w) {
-		Win *n = 0;
-		for (c = p->child; c; c = c->next)
-			if ((c->style & S_MDI) && !(c->style & S_HIDDEN))
-				n = c;
-		p->active = n;
-		if (n)
-			invalidate(n);
-	}
+	if (hover_win == w)
+		hover_win = 0;
+	if (cap_hover_win == w)
+		cap_hover_win = 0;
+	if (last_click_win == w)
+		last_click_win = 0;
 	for (c = p; c; c = c->parent)
 		if (c->focus && is_child_of(c->focus, w))
 			c->focus = 0;
-	if (w->owner) {
-		/* nothing: dialog_run reactivates the owner */
-	}
 	if (active == w) {
 		active = 0;
 		c = next_to_activate(w);
 		if (c)
 			win_activate(c);
 	}
+	changed(w);
 	if (ndead < COUNT(dead_list))
 		dead_list[ndead++] = w;
 }
@@ -920,14 +914,17 @@ void win_show(Win *w, int show)
 	invalidate(w);
 	if (!show)
 		w->style |= S_HIDDEN;
+	changed(w);
 }
 
 void win_set_text(Win *w, const char *s)
 {
+	if (!strncmp(w->text, s, sizeof w->text - 1))
+		return;
 	strncpy(w->text, s, sizeof w->text - 1);
 	w->text[sizeof w->text - 1] = 0;
 	if ((w->style & S_CAPTION) && w->state != W_MIN) {
-		/* just the caption */
+		/* just the title bar */
 		Layout l;
 		Rect r, cap;
 		layout(w, &l);
@@ -936,22 +933,28 @@ void win_set_text(Win *w, const char *s)
 		invalidate_screen(&cap);
 	} else
 		invalidate(w);
+	changed(w);
 }
 
+/* a maximized window fills the work area, its outline just off it */
 static void fit_max(Win *w)
 {
 	Rect c;
 	int b = bsize(w);
 
-	win_client(w->parent, &c);
+	if (w->parent == root)
+		work_area(&c);
+	else
+		win_client(w->parent, &c);
 	set_rect(&w->r, -b, -b, c.r + b, c.b + b);
 }
 
 /*
  * Moving and scrolling by copying pixels: what is already on the screen
  * is copied to its new place, and only what comes into view is drawn.
- * That needs the pixels to be really there: nothing in front of the
- * window, and nothing waiting to be redrawn.
+ * Where other windows are in front, what they hid is drawn afresh, and
+ * they are drawn again on top. Nothing may be waiting to be redrawn
+ * under what is copied.
  */
 
 int wm_copy = 1;		/* 0: always redraw (to time the difference) */
@@ -970,23 +973,6 @@ static int visible_part(Win *w, Rect *r)
 	}
 	set_rect(&c, 0, 0, SCR_W, SCR_H);
 	return rect_and(r, &c);
-}
-
-/* nothing drawn in front of w overlaps r */
-static int uncovered(Win *w, const Rect *r)
-{
-	Win *x, *s;
-	Rect sr;
-
-	for (x = w; x->parent; x = x->parent)
-		for (s = x->next; s; s = s->next) {
-			if (s->style & S_HIDDEN)
-				continue;
-			win_screen(s, &sr);
-			if (rect_and(&sr, r))
-				return 0;
-		}
-	return 1;
 }
 
 static int damage_overlaps(const Rect *r)
@@ -1032,6 +1018,34 @@ static void copy_within(const Rect *src0, const Rect *limit, int dx, int dy)
 	invalidate_minus(limit, &dst);
 }
 
+/*
+ * After copying w's pixels from src by dx, dy (to the inside of dst):
+ * the windows in front of w overlapping either place. What they hid at
+ * src came along, so it's redrawn at its new place; and they are
+ * redrawn over the copy.
+ */
+static void fix_covered(Win *w, const Rect *src, const Rect *dst, int dx, int dy)
+{
+	Win *x, *s;
+	Rect sr, a;
+
+	for (x = w; x->parent; x = x->parent)
+		for (s = x->next; s; s = s->next) {
+			if (!win_shown(s))
+				continue;
+			win_screen(s, &sr);
+			a = sr;
+			if (rect_and(&a, src)) {
+				a.l += dx; a.r += dx; a.t += dy; a.b += dy;
+				if (rect_and(&a, dst))
+					invalidate_screen(&a);
+			}
+			a = sr;
+			if (rect_and(&a, dst))
+				invalidate_screen(&a);
+		}
+}
+
 void scroll_client(Win *w, int dx, int dy)
 {
 	Rect c, s;
@@ -1039,15 +1053,16 @@ void scroll_client(Win *w, int dx, int dy)
 
 	win_client_screen(w, &c);
 	for (ch = w->child; ch; ch = ch->next)
-		if (!(ch->style & S_HIDDEN))
+		if (win_shown(ch))
 			break;
-	if (!wm_copy || ch || w->state == W_MIN || !visible(w) || !visible_part(w, &s) ||
-	    !rect_and(&c, &s) || !uncovered(w, &c) || damage_overlaps(&c)) {
+	if (!wm_copy || ch || !visible(w) || !visible_part(w, &s) ||
+	    !rect_and(&c, &s) || damage_overlaps(&c)) {
 		win_client_screen(w, &c);
 		invalidate_screen(&c);
 		return;
 	}
 	copy_within(&c, &c, dx, dy);
+	fix_covered(w, &c, &c, dx, dy);
 }
 
 void win_move(Win *w, int x, int y, int wd, int ht)
@@ -1058,14 +1073,15 @@ void win_move(Win *w, int x, int y, int wd, int ht)
 	Win *ch;
 
 	win_screen(w, &old);
-	if (wm_copy && !resized && (dx || dy) && w->state != W_MIN && visible(w) &&
-	    visible_part(w, &oldvis) && uncovered(w, &old) && !damage_overlaps(&old)) {
+	if (wm_copy && !resized && (dx || dy) && visible(w) &&
+	    visible_part(w, &oldvis) && !damage_overlaps(&old)) {
 		/* copy the window to its new place */
 		set_rect(&w->r, x, y, x + wd, y + ht);
 		win_screen(w, &newr);
-		if (uncovered(w, &newr) && visible_part(w, &newvis) && !damage_overlaps(&newr)) {
+		if (visible_part(w, &newvis)) {
 			copy_within(&oldvis, &newvis, dx, dy);
 			invalidate_minus(&old, &newr);	/* what it uncovers */
+			fix_covered(w, &oldvis, &newvis, dx, dy);
 			return;
 		}
 		set_rect(&w->r, x - dx, y - dy, x - dx + wd, y - dy + ht);
@@ -1080,31 +1096,6 @@ void win_move(Win *w, int x, int y, int wd, int ht)
 		win_client(w, &c);
 		send(w, M_SIZE, c.r, c.b);
 	}
-}
-
-static void place_icon(Win *w)
-{
-	Rect c;
-	int x, y, used;
-	Win *o;
-
-	win_client(w->parent, &c);
-	for (y = c.b - ICON_H; y >= 0; y -= ICON_H)
-		for (x = 2; x + ICON_W <= c.r; x += ICON_W) {
-			used = 0;
-			for (o = w->parent->child; o; o = o->next)
-				if (o != w && o->state == W_MIN &&
-				    o->ix < x + ICON_W && o->ix + ICON_W > x &&
-				    o->iy < y + ICON_H && o->iy + ICON_H > y)
-					used = 1;
-			if (!used) {
-				w->ix = x;
-				w->iy = y;
-				return;
-			}
-		}
-	w->ix = 2;
-	w->iy = c.b - ICON_H;
 }
 
 void win_set_state(Win *w, int st)
@@ -1124,29 +1115,21 @@ void win_set_state(Win *w, int st)
 		fit_max(w);
 	else if (st == W_NORMAL)
 		w->r = w->nr;
-	else if (w->ix < 0)
-		place_icon(w);
 	invalidate(w);
 	if (st != W_MIN) {
 		win_client(w, &c);
 		send(w, M_SIZE, c.r, c.b);
 	}
-	if (st == W_MIN && w->parent == root && w == active) {
+	if (st == W_MIN && w == active) {
 		Win *n = next_to_activate(w);
-		if (n && n->state != W_MIN)
+		if (n)
 			win_activate(n);
-	}
-	if (st == W_MIN && (w->style & S_MDI) && w->parent->active == w) {
-		Win *n = 0, *o;
-		for (o = w->parent->child; o; o = o->next)
-			if ((o->style & S_MDI) && o->state != W_MIN && o != w)
-				n = o;
-		if (n) {
-			w->parent->active = n;
-			invalidate(n);
+		else {
+			active = 0;
+			send(w, M_ACTIVATE, 0, 0);
 		}
 	}
-	(void)c;
+	changed(w);
 }
 
 void win_activate(Win *w)
@@ -1155,22 +1138,13 @@ void win_activate(Win *w)
 
 	if (!w || w == root)
 		return;
-	if (w->style & S_MDI) {
-		Win *p = w->parent;
-		if (p->active != w) {
-			Win *o = p->active;
-			p->active = w;
-			unlink_win(w);
-			link_top(w);
-			if (o)
-				invalidate(o);
-			invalidate(w);
-		}
-	}
 	w = win_top(w);
+	if (w->style & S_NOACTIVATE)
+		return;
 	if (w == active) {
 		/* make sure it is on top anyway */
-		if (w->next) {
+		Win *n = w->next;
+		if (n && (!(n->style & S_TOPMOST) || (w->style & S_TOPMOST))) {
 			unlink_win(w);
 			link_top(w);
 			invalidate(w);
@@ -1185,8 +1159,11 @@ void win_activate(Win *w)
 		invalidate(old);
 		send(old, M_ACTIVATE, 0, 0);
 	}
+	if (!active || active != w)
+		return;			/* (the old one did something about it) */
 	invalidate(w);
 	send(w, M_ACTIVATE, 1, 0);
+	changed(w);
 }
 
 void win_set_focus(Win *w)
@@ -1213,14 +1190,24 @@ Win *win_focus(void)
 
 	if (!f)
 		return root;
-	while (f->active && f->active->state != W_MIN && !(f->active->style & S_HIDDEN))
-		f = f->active;
 	return f->focus ? f->focus : f;
 }
 
 void set_timer(Win *w, int frames)
 {
 	w->timer = w->timer_left = frames;
+}
+
+static void inval_scrollbar(Win *w, int vert)
+{
+	Layout l;
+	Rect s, r;
+
+	layout(w, &l);
+	win_screen(w, &s);
+	r = vert ? l.vsb : l.hsb;
+	r.l += s.l; r.r += s.l; r.t += s.t; r.b += s.t;
+	invalidate_screen(&r);
 }
 
 void set_scroll(Win *w, int vert, int pos, int max, int page)
@@ -1238,15 +1225,7 @@ void set_scroll(Win *w, int vert, int pos, int max, int page)
 	p[0] = pos;
 	p[1] = max;
 	p[2] = page;
-	{
-		Layout l;
-		Rect s, r;
-		layout(w, &l);
-		win_screen(w, &s);
-		r = vert ? l.vsb : l.hsb;
-		r.l += s.l; r.r += s.l; r.t += s.t; r.b += s.t;
-		invalidate_screen(&r);
-	}
+	inval_scrollbar(w, vert);
 }
 
 void set_pointer(int shape)
@@ -1281,11 +1260,12 @@ void center_window(Win *w, Win *over)
 	if (over && over != root && over->state != W_MIN)
 		win_screen(over, &o);
 	else
-		set_rect(&o, 0, 0, SCR_W, SCR_H);
+		work_area(&o);
 	x = (o.l + o.r - wd) / 2;
 	y = (o.t + o.b - ht) / 2;
-	if (x + wd > SCR_W) x = SCR_W - wd;
-	if (y + ht > SCR_H) y = SCR_H - ht;
+	work_area(&o);
+	if (x + wd > o.r) x = o.r - wd;
+	if (y + ht > o.b) y = o.b - ht;
 	if (x < 0) x = 0;
 	if (y < 0) y = 0;
 	win_move(w, x, y, wd, ht);
@@ -1313,9 +1293,23 @@ static void push_key(int k)
 	}
 }
 
+/* the modifiers of an xterm style sequence: 2 Shift, 3 Alt, 5 Ctrl ... */
+static int modifiers(int m)
+{
+	int k = 0;
+
+	if (m < 2)
+		return 0;
+	m--;
+	if (m & 1) k |= K_SHIFT;
+	if (m & 2) k |= K_ALT;
+	if (m & 4) k |= K_CTRL;
+	return k;
+}
+
 static void parse_keys(const unsigned char *b, int n)
 {
-	int i = 0, c, alt, p1, p2, k;
+	int i = 0, c, alt, p[3], np, k;
 
 	while (i < n) {
 		c = b[i++];
@@ -1342,13 +1336,17 @@ static void parse_keys(const unsigned char *b, int n)
 		}
 		if (b[i] == '[') {
 			i++;
-			p1 = p2 = 0;
-			while (i < n && b[i] >= '0' && b[i] <= '9')
-				p1 = p1 * 10 + b[i++] - '0';
-			if (i < n && b[i] == ';') {
-				i++;
+			p[0] = p[1] = p[2] = 0;
+			np = 0;
+			for (;;) {
 				while (i < n && b[i] >= '0' && b[i] <= '9')
-					p2 = p2 * 10 + b[i++] - '0';
+					p[np] = p[np] * 10 + b[i++] - '0';
+				if (i < n && b[i] == ';' && np < 2) {
+					np++;
+					i++;
+					continue;
+				}
+				break;
 			}
 			if (i >= n)
 				break;
@@ -1361,8 +1359,12 @@ static void parse_keys(const unsigned char *b, int n)
 			case 'D': k = K_LEFT; break;
 			case 'H': k = K_HOME; break;
 			case 'F': k = K_END; break;
+			case 'P': case 'Q': case 'R': case 'S':	/* F1 - F4 with modifiers */
+				k = K_F1 + c - 'P';
+				break;
+			case 'Z': k = K_SHIFT | K_TAB; break;
 			case '~':
-				switch (p1) {
+				switch (p[0]) {
 				case 1: k = K_HOME; break;
 				case 2: k = K_INS; break;
 				case 3: k = K_DEL; break;
@@ -1377,12 +1379,21 @@ static void parse_keys(const unsigned char *b, int n)
 				case 21: k = K_F1 + 9; break;
 				case 23: k = K_F1 + 10; break;
 				case 24: k = K_F1 + 11; break;
+				case 27:
+					/* a key with modifiers it can't otherwise
+					 * show (Ctrl+Shift+S): 27;modifiers;code */
+					k = p[2];
+					if (k >= 'A' && k <= 'Z')
+						k += 32;
+					if (k)
+						k |= modifiers(p[1]);
+					p[1] = 0;
+					break;
 				}
 				break;
 			}
 			if (k) {
-				if (p2 == 5)
-					k |= K_CTRL;
+				k |= modifiers(p[1]);
 				push_key(k | alt);
 			}
 			continue;
@@ -1426,7 +1437,7 @@ static int poll_event(Event *e)
 			in.buttons = ((in.buttons & B_LEFT) ? B_RIGHT : 0) |
 				     ((in.buttons & B_RIGHT) ? B_LEFT : 0);
 		have_pend = 0;
-		/* Start on the pad: the Task List */
+		/* Start on the pad: the application launcher */
 		if ((in.pad & 0x80) && !(last_pad & 0x80))
 			push_key(K_START);
 		last_pad = in.pad;
@@ -1540,23 +1551,23 @@ static int get_event(Event *e, int do_idle, int timeout)
 }
 
 /* ---------------------------------------------------------------- */
-/* Moving and sizing (outline)                                       */
+/* Moving and sizing                                                 */
 /* ---------------------------------------------------------------- */
 
 static int min_width(Win *w)
 {
-	int m = 2 * bsize(w) + 4;
+	int m = 2 * bsize(w) + 40, i;
 
-	if (w->style & S_SYSMENU) m += CAP_H + 1;
-	if (w->style & S_MINBOX) m += CAP_H + 1;
-	if (w->style & S_MAXBOX) m += CAP_H + 1;
-	return m + 20;
+	for (i = HT_MIN; i <= HT_CLOSE; i++)
+		if (has_cap_button(w, i))
+			m += BTN + 2;
+	return m;
 }
 
 static int min_height(Win *w)
 {
-	return 2 * bsize(w) + ((w->style & S_CAPTION) ? CAP_H + 1 : 0) +
-	       (w->menu ? MENU_H + 1 : 0) + 4;
+	return 2 * bsize(w) + ((w->style & S_CAPTION) ? CAP_H : 0) +
+	       (w->menu ? MENU_H : 0) + 8;
 }
 
 static int size_pointer(int ht)
@@ -1570,14 +1581,47 @@ static int size_pointer(int ht)
 	return PTR_ARROW;
 }
 
-/* Drag an outline. ht: HT_CAPTION / HT_ICON to move, a border to size.
- * keyboard: started from the system menu (arrows, Enter, Esc).
- * Returns 1 if the window was moved or sized. */
+/*
+ * Where a window dragged against an edge of the screen goes: the top
+ * edge maximizes it, the left and right edges give it that half of the
+ * screen. 0 = nowhere.
+ */
+enum { SNAP_NONE, SNAP_MAX, SNAP_LEFT, SNAP_RIGHT };
+
+static int snap_at(Win *w, int x, int y)
+{
+	if (w->parent != root || !(w->style & S_THICK))
+		return SNAP_NONE;
+	if (y <= 0)
+		return SNAP_MAX;
+	if (x <= 0)
+		return SNAP_LEFT;
+	if (x >= SCR_W - 1)
+		return SNAP_RIGHT;
+	return SNAP_NONE;
+}
+
+static void snap_rect(int snap, Rect *r)
+{
+	work_area(r);
+	if (snap == SNAP_LEFT)
+		r->r = r->r / 2;
+	else if (snap == SNAP_RIGHT)
+		r->l = r->r / 2;
+}
+
+/*
+ * Moving: the window itself follows the pointer (copying its pixels, so
+ * it's quick). Sizing: an outline follows it, and the window is sized
+ * at the end. keyboard: started from the window menu (arrows, Enter,
+ * Esc). Returns 1 if the window was moved or sized.
+ */
 static int track(Win *w, int ht, int keyboard)
 {
-	Rect start, r, bounds, pr;
-	int sx = ptr_x, sy = ptr_y, drawn = 0, done = 0, ok = 1, thick;
-	int mw = min_width(w), mh = min_height(w), moved = 0;
+	Rect start, r, bounds, pr, sr;
+	int sx = ptr_x, sy = ptr_y, drawn = 0, done = 0, ok = 1;
+	int mw = min_width(w), mh = min_height(w), moved = 0, snap = SNAP_NONE;
+	int moving = (ht == HT_CAPTION), started = keyboard;
 	Event e;
 
 	repaint_now();
@@ -1588,21 +1632,19 @@ static int track(Win *w, int ht, int keyboard)
 	else
 		set_rect(&pr, 0, 0, SCR_W, SCR_H);
 	bounds = pr;
-	thick = (ht == HT_ICON) ? 1 : 3;
 	if (keyboard) {
-		/* put the pointer in the middle of the caption / bottom right */
-		if (ht == HT_CAPTION)
+		/* put the pointer in the middle of the title bar / bottom right */
+		if (moving)
 			sx = (r.l + r.r) / 2, sy = r.t + 6;
 		else
 			sx = r.r - 2, sy = r.b - 2;
 		hw_warp(sx, sy);
 		ptr_x = sx;
 		ptr_y = sy;
-		xor_frame(r.l, r.t, r.r, r.b, thick);
-		drawn = 1;
-		set_pointer(ht == HT_CAPTION ? PTR_ARROW : PTR_SIZE_NWSE);
-	} else if (ht != HT_CAPTION && ht != HT_ICON) {
-		xor_frame(r.l, r.t, r.r, r.b, thick);
+		set_pointer(moving ? PTR_ARROW : PTR_SIZE_NWSE);
+	}
+	if (!moving && keyboard) {
+		xor_frame(r.l, r.t, r.r, r.b, 2);
 		drawn = 1;
 	}
 	hw_flush();
@@ -1617,7 +1659,7 @@ static int track(Win *w, int ht, int keyboard)
 		else if (e.type == E_DOWN && keyboard)
 			done = 1;
 		else if (e.type == E_KEY) {
-			int k = e.key & ~K_CTRL;
+			int k = e.key & ~(K_CTRL | K_SHIFT);
 			if (k == K_ESC) {
 				ok = 0;
 				done = 1;
@@ -1637,18 +1679,42 @@ static int track(Win *w, int ht, int keyboard)
 				continue;
 		} else if (e.type != E_MOVE)
 			continue;
-		if (done)
-			break;
+		if (done && e.type != E_UP)
+			break;		/* (let go: but where it was let go counts) */
+		if (!started && abs(x - sx) <= 1 && abs(y - sy) <= 1)
+			continue;
+		started = 1;
 		{
 			Rect n = start;
 			int dx = x - sx, dy = y - sy;
-			if (ht == HT_CAPTION || ht == HT_ICON) {
-				/* keep a bit of the caption reachable */
+			if (moving) {
+				int ns;
+				/* keep a bit of the title bar reachable */
 				if (n.t + dy < bounds.t) dy = bounds.t - n.t;
 				if (n.t + dy > bounds.b - 8) dy = bounds.b - 8 - n.t;
 				if (n.l + dx > bounds.r - 16) dx = bounds.r - 16 - n.l;
 				if (n.r + dx < bounds.l + 16) dx = bounds.l + 16 - n.r;
 				n.l += dx; n.r += dx; n.t += dy; n.b += dy;
+				/* against an edge: show where it would go */
+				ns = keyboard ? SNAP_NONE : snap_at(w, x, y);
+				if (ns != snap) {
+					if (snap)
+						xor_frame(sr.l, sr.t, sr.r, sr.b, 2);
+					snap = ns;
+					if (snap) {
+						snap_rect(snap, &sr);
+						xor_frame(sr.l, sr.t, sr.r, sr.b, 2);
+					}
+				}
+				if (memcmp(&n, &r, sizeof n)) {
+					if (snap)
+						xor_frame(sr.l, sr.t, sr.r, sr.b, 2);
+					win_move(w, n.l - pr.l, n.t - pr.t, n.r - n.l, n.b - n.t);
+					repaint_now();
+					if (snap)
+						xor_frame(sr.l, sr.t, sr.r, sr.b, 2);
+					r = n;
+				}
 			} else {
 				if (keyboard)
 					ht = HT_BOTTOMRIGHT;
@@ -1668,36 +1734,76 @@ static int track(Win *w, int ht, int keyboard)
 					n.b += dy;
 					if (n.b - n.t < mh) n.b = n.t + mh;
 				}
-			}
-			if (!drawn && (abs(x - sx) > 1 || abs(y - sy) > 1)) {
-				xor_frame(n.l, n.t, n.r, n.b, thick);
-				drawn = 1;
-				r = n;
-			} else if (drawn && memcmp(&n, &r, sizeof n)) {
-				xor_frame(r.l, r.t, r.r, r.b, thick);
-				xor_frame(n.l, n.t, n.r, n.b, thick);
-				r = n;
+				if (!drawn) {
+					xor_frame(n.l, n.t, n.r, n.b, 2);
+					drawn = 1;
+					r = n;
+				} else if (memcmp(&n, &r, sizeof n)) {
+					xor_frame(r.l, r.t, r.r, r.b, 2);
+					xor_frame(n.l, n.t, n.r, n.b, 2);
+					r = n;
+				}
 			}
 			hw_flush();
 		}
 	}
 	if (drawn)
-		xor_frame(r.l, r.t, r.r, r.b, thick);
-	if (ok && drawn && memcmp(&r, &start, sizeof r)) {
-		if (ht == HT_ICON) {
-			w->ix += r.l - start.l;
-			w->iy += r.t - start.t;
-			invalidate_screen(&start);
-			invalidate(w);
-		} else
-			win_move(w, r.l - pr.l, r.t - pr.t, r.r - r.l, r.b - r.t);
+		xor_frame(r.l, r.t, r.r, r.b, 2);
+	if (snap)
+		xor_frame(sr.l, sr.t, sr.r, sr.b, 2);
+	if (moving) {
+		if (!ok && memcmp(&r, &start, sizeof r))
+			win_move(w, start.l - pr.l, start.t - pr.t, start.r - start.l, start.b - start.t);
+		else if (ok && snap == SNAP_MAX) {
+			w->nr = start;
+			win_set_state(w, W_MAX);
+		} else if (ok && snap) {
+			/* half the screen; restoring brings back its size */
+			snap_rect(snap, &sr);
+			win_move(w, sr.l, sr.t, sr.r - sr.l, sr.b - sr.t);
+		}
+		moved = memcmp(&r, &start, sizeof r) != 0;
+	} else if (ok && drawn && memcmp(&r, &start, sizeof r)) {
+		win_move(w, r.l - pr.l, r.t - pr.t, r.r - r.l, r.b - r.t);
 		moved = 1;
 	}
 	set_pointer(PTR_ARROW);
 	return moved;
 }
 
-/* a caption button held down: returns 1 if released over it */
+/*
+ * Dragging a maximized window's title bar: once the pointer moves, the
+ * window gets its size back, under the pointer, and is moved from there.
+ * 0 if the button was let go first.
+ */
+static int unmaximize_drag(Win *w)
+{
+	int sx = ptr_x, sy = ptr_y, wd, ht, x, y;
+	Event e;
+
+	for (;;) {
+		if (!get_event(&e, 0, -1))
+			continue;
+		if (e.type == E_UP || e.type == E_KEY)
+			return 0;
+		if (e.type == E_MOVE && (abs(ptr_x - sx) > 3 || abs(ptr_y - sy) > 3))
+			break;
+	}
+	wd = w->nr.r - w->nr.l;
+	ht = w->nr.b - w->nr.t;
+	/* the same part of the title bar under the pointer */
+	x = ptr_x - (int)((long)wd * sx / SCR_W);
+	y = ptr_y - (bsize(w) + CAP_H / 2);
+	if (y < 0)
+		y = 0;
+	set_rect(&w->nr, x, y, x + wd, y + ht);
+	win_set_state(w, W_NORMAL);
+	repaint_now();
+	hw_flush();
+	return 1;
+}
+
+/* a title bar button held down: returns 1 if released over it */
 static int track_caption_button(Win *w, int ht)
 {
 	Rect s;
@@ -1736,37 +1842,36 @@ static int track_caption_button(Win *w, int ht)
 /* Scroll bars                                                       */
 /* ---------------------------------------------------------------- */
 
+/* clicking the track pages (held: again and again, until the slider gets
+ * to the pointer); dragging the slider scrolls */
 static void track_scroll(Win *w, int vert)
 {
 	Layout l;
 	Rect s, r;
-	int msg = vert ? M_VSCROLL : M_HSCROLL, part, pos, len, t, delay = 20;
-	int grab = 0, p0;
+	int msg = vert ? M_VSCROLL : M_HSCROLL, part, pos, len, t, tl, delay = 20;
+	int grab = 0, max = vert ? w->vmax : w->hmax;
 	Event e;
 
+	if (max <= 0)
+		return;
 	win_screen(w, &s);
 	layout(w, &l);
 	r = vert ? l.vsb : l.hsb;
 	r.l += s.l; r.r += s.l; r.t += s.t; r.b += s.t;
-	pos = vert ? ptr_y - r.t : ptr_x - r.l;
-	len = (vert ? r.b - r.t : r.r - r.l);
-	if ((vert ? w->vmax : w->hmax) <= 0)
-		return;
-	t = 9 + (int)((long)(len - 18 - 8) * (vert ? w->vpos : w->hpos) /
-		      (vert ? w->vmax : w->hmax));
-	if (pos < 8)
-		part = SB_LINEUP;
-	else if (pos >= len - 8)
-		part = SB_LINEDOWN;
-	else if (pos < t)
+	len = (vert ? r.b - r.t : r.r - r.l) - 2;
+	pos = (vert ? ptr_y - r.t : ptr_x - r.l) - 1;
+	thumb(len, vert ? w->vpos : w->hpos, max, vert ? w->vpage : w->hpage, &t, &tl);
+	if (pos < t)
 		part = SB_PAGEUP;
-	else if (pos >= t + 8)
+	else if (pos >= t + tl)
 		part = SB_PAGEDOWN;
 	else {
 		part = SB_THUMB;
 		grab = pos - t;
+		sb_drag_win = w;
+		sb_drag_vert = vert;
+		inval_scrollbar(w, vert);
 	}
-	p0 = vert ? ptr_y : ptr_x;
 	if (part != SB_THUMB)
 		send(w, msg, part, 0);
 	repaint_now();
@@ -1776,8 +1881,8 @@ static void track_scroll(Win *w, int vert)
 			if (e.type == E_UP && e.button == B_LEFT)
 				break;
 			if (part == SB_THUMB && e.type == E_MOVE) {
-				int max = vert ? w->vmax : w->hmax, span = len - 18 - 8, np;
-				int p = (vert ? ptr_y - r.t : ptr_x - r.l) - grab - 9;
+				int span = len - tl, np;
+				int p = (vert ? ptr_y - r.t : ptr_x - r.l) - 1 - grab;
 				if (span <= 0)
 					continue;
 				if (p < 0) p = 0;
@@ -1791,20 +1896,22 @@ static void track_scroll(Win *w, int vert)
 		}
 		/* held down: repeat */
 		delay = 3;
-		if (part == SB_PAGEUP || part == SB_PAGEDOWN) {
-			/* stop when the thumb reaches the pointer */
-			int max = vert ? w->vmax : w->hmax;
+		{
 			int cur = vert ? w->vpos : w->hpos;
-			int tt = 9 + (int)((long)(len - 18 - 8) * cur / (max ? max : 1));
-			int pp = (vert ? ptr_y - r.t : ptr_x - r.l);
-			if ((part == SB_PAGEUP && pp >= tt) || (part == SB_PAGEDOWN && pp < tt + 8))
+			int pp = (vert ? ptr_y - r.t : ptr_x - r.l) - 1;
+			thumb(len, cur, max, vert ? w->vpage : w->hpage, &t, &tl);
+			if ((part == SB_PAGEUP && pp >= t) || (part == SB_PAGEDOWN && pp < t + tl))
 				continue;
 		}
 		send(w, msg, part, 0);
 		repaint_now();
 		hw_flush();
 	}
-	(void)p0;
+	if (sb_drag_win) {
+		sb_drag_win = 0;
+		if (!w->dead)
+			inval_scrollbar(w, vert);
+	}
 }
 
 /* ---------------------------------------------------------------- */
@@ -1812,69 +1919,52 @@ static void track_scroll(Win *w, int vert)
 /* ---------------------------------------------------------------- */
 
 static MenuItem sys_items[] = {
-	{ "&Restore", SC_RESTORE, 0 },
 	{ "&Move", SC_MOVE, 0 },
-	{ "&Size", SC_SIZE, 0 },
+	{ "&Resize", SC_SIZE, 0 },
 	{ "Mi&nimize", SC_MINIMIZE, 0 },
 	{ "Ma&ximize", SC_MAXIMIZE, 0 },
 	{ 0, 0, 0 },
 	{ "&Close\tAlt+F4", SC_CLOSE, 0 },
-	{ 0, 0, 0 },
-	{ "S&witch To...\tCtrl+Esc", SC_SWITCH, 0 },
-};
-static MenuItem mdi_sys_items[] = {
-	{ "&Restore", SC_RESTORE, 0 },
-	{ "&Move", SC_MOVE, 0 },
-	{ "&Size", SC_SIZE, 0 },
-	{ "Mi&nimize", SC_MINIMIZE, 0 },
-	{ "Ma&ximize", SC_MAXIMIZE, 0 },
-	{ 0, 0, 0 },
-	{ "&Close\tCtrl+F4", SC_CLOSE, 0 },
-	{ 0, 0, 0 },
-	{ "Nex&t\tCtrl+F6", SC_NEXT, 0 },
 };
 static MenuItem dlg_sys_items[] = {
 	{ "&Move", SC_MOVE, 0 },
+	{ 0, 0, 0 },
 	{ "&Close", SC_CLOSE, 0 },
 };
 static Menu sys_menu;
 static Rect sys_box;			/* clicking here again quickly: */
-static int sys_dbl_cmd;			/* this command (close / restore) */
+static int sys_dbl_cmd;			/* this command (close) */
 static unsigned long sys_time;
 
 static Menu *system_menu(Win *w)
 {
-	int i, n;
-	MenuItem *it;
+	int i;
 
 	if (w->style & S_DIALOG) {
 		sys_menu.items = dlg_sys_items;
 		sys_menu.n = COUNT(dlg_sys_items);
 		return &sys_menu;
 	}
-	if (w->style & S_MDI) {
-		it = mdi_sys_items;
-		n = COUNT(mdi_sys_items);
-	} else {
-		it = sys_items;
-		n = COUNT(sys_items);
-	}
-	for (i = 0; i < n; i++) {
-		it[i].flags = 0;
-		switch (it[i].id) {
-		case SC_RESTORE: if (w->state == W_NORMAL) it[i].flags = MF_GRAY; break;
-		case SC_MOVE: if (w->state == W_MAX) it[i].flags = MF_GRAY; break;
-		case SC_SIZE: if (w->state != W_NORMAL || !(w->style & S_THICK)) it[i].flags = MF_GRAY; break;
-		case SC_MINIMIZE: if (w->state == W_MIN || !(w->style & S_MINBOX)) it[i].flags = MF_GRAY; break;
-		case SC_MAXIMIZE: if (w->state == W_MAX || !(w->style & S_MAXBOX)) it[i].flags = MF_GRAY; break;
+	for (i = 0; i < COUNT(sys_items); i++) {
+		sys_items[i].flags = 0;
+		switch (sys_items[i].id) {
+		case SC_MOVE: if (w->state == W_MAX) sys_items[i].flags = MF_GRAY; break;
+		case SC_SIZE: if (w->state != W_NORMAL || !(w->style & S_THICK)) sys_items[i].flags = MF_GRAY; break;
+		case SC_MINIMIZE: if (!(w->style & S_MINBOX)) sys_items[i].flags = MF_GRAY; break;
+		case SC_MAXIMIZE:
+			if (!(w->style & S_MAXBOX))
+				sys_items[i].flags = MF_GRAY;
+			else if (w->state == W_MAX)
+				sys_items[i].flags = MF_CHECK;
+			break;
 		}
 	}
-	sys_menu.items = it;
-	sys_menu.n = n;
+	sys_menu.items = sys_items;
+	sys_menu.n = COUNT(sys_items);
 	return &sys_menu;
 }
 
-#define ITEM_H		10
+#define ITEM_H		11
 #define SEP_H		5
 
 typedef struct {
@@ -1885,7 +1975,7 @@ typedef struct {
 
 static int popup_item_y(Popup *p, int i)
 {
-	int k, y = p->r.t + 2;
+	int k, y = p->r.t + 3;
 
 	for (k = 0; k < i; k++)
 		y += p->m->items[k].text ? ITEM_H : SEP_H;
@@ -1894,7 +1984,7 @@ static int popup_item_y(Popup *p, int i)
 
 static void popup_layout(Popup *p, int x, int y)
 {
-	int i, w = 40, h = 4, tw, sw;
+	int i, w = 60, h = 6, tw, sw;
 	const char *tab;
 
 	for (i = 0; i < p->m->n; i++) {
@@ -1904,11 +1994,11 @@ static void popup_layout(Popup *p, int x, int y)
 			continue;
 		}
 		h += ITEM_H;
-		tw = text_mn_w(it->text, F_BOLD);
+		tw = text_mn_w(it->text, F_NORMAL);
 		tab = strchr(it->text, '\t');
-		sw = tab ? text_w(tab + 1, F_BOLD) + 12 : 0;
-		if (tw + sw + 20 > w)
-			w = tw + sw + 20;
+		sw = tab ? text_w(tab + 1, F_NORMAL) + 14 : 0;
+		if (tw + sw + 26 > w)
+			w = tw + sw + 26;
 	}
 	if (x + w > SCR_W) x = SCR_W - w;
 	if (y + h > SCR_H) y = SCR_H - h;
@@ -1917,40 +2007,52 @@ static void popup_layout(Popup *p, int x, int y)
 	set_rect(&p->r, x, y, x + w, y + h);
 }
 
-static void popup_draw(Popup *p)
+/* item i (or the whole menu, i < 0) */
+static void popup_draw_item(Popup *p, int i)
 {
-	int i, y, c;
+	MenuItem *it = &p->m->items[i];
+	int y = popup_item_y(p, i), c;
 	const char *tab;
 
-	gfx_screen();
-	fill(p->r.l, p->r.t, p->r.r, p->r.b, col_menu);
-	frame(p->r.l, p->r.t, p->r.r, p->r.b, C_BLACK);
-	for (i = 0; i < p->m->n; i++) {
-		MenuItem *it = &p->m->items[i];
-		y = popup_item_y(p, i);
-		if (!it->text) {
-			hline(p->r.l + 1, p->r.r - 1, y + 2, C_BLACK);
-			continue;
-		}
-		c = (it->flags & MF_GRAY) ? C_GRAY : C_BLACK;
-		if (i == p->sel) {
-			fill(p->r.l + 1, y, p->r.r - 1, y + ITEM_H, col_hilite);
-			if (!(it->flags & MF_GRAY))
-				c = C_WHITE;
-		}
-		if (it->flags & MF_CHECK) {
-			/* a check mark */
-			int x = p->r.l + 3;
-			line(x, y + 4, x + 2, y + 6, c);
-			line(x + 2, y + 6, x + 6, y + 2, c);
-			line(x, y + 5, x + 2, y + 7, c);
-			line(x + 2, y + 7, x + 6, y + 3, c);
-		}
-		text_mn(p->r.l + 11, y + 1, it->text, c, F_BOLD);
-		tab = strchr(it->text, '\t');
-		if (tab)
-			text(p->r.r - 5 - text_w(tab + 1, F_BOLD), y + 1, tab + 1, c, F_BOLD);
+	if (!it->text) {
+		hline(p->r.l + 5, p->r.r - 5, y + 2, C_LINE);
+		return;
 	}
+	c = (it->flags & MF_GRAY) ? C_GRAY : C_WHITE;
+	round_fill(p->r.l + 2, y, p->r.r - 2, y + ITEM_H, (i == p->sel) ? C_SELECT : C_BG);
+	if (it->flags & MF_CHECK)
+		draw_icon(p->r.l + 4, y + 1, small_check, 8);
+	text_mn(p->r.l + 15, y + 2, it->text, c, F_NORMAL);
+	tab = strchr(it->text, '\t');
+	if (tab)
+		text(p->r.r - 7 - text_w(tab + 1, F_NORMAL), y + 2, tab + 1,
+		     (it->flags & MF_GRAY) ? C_GRAY : C_SILVER, F_NORMAL);
+}
+
+static void popup_draw(Popup *p)
+{
+	int i;
+
+	gfx_screen();
+	fill(p->r.l + 1, p->r.t + 1, p->r.r - 1, p->r.b - 1, C_BG);
+	round_frame(p->r.l, p->r.t, p->r.r, p->r.b, C_GRAY);
+	for (i = 0; i < p->m->n; i++)
+		popup_draw_item(p, i);
+}
+
+/* the selection moves from item old to p->sel: just those two */
+static void popup_select(Popup *p, int sel)
+{
+	int old = p->sel;
+
+	if (sel == old)
+		return;
+	p->sel = sel;
+	gfx_screen();
+	if (old >= 0)
+		popup_draw_item(p, old);
+	if (sel >= 0)
+		popup_draw_item(p, sel);
 }
 
 static int popup_hit(Popup *p, int x, int y)
@@ -1991,6 +2093,19 @@ static int bar_hit(Win *w, int x, int y)
 	return -1;
 }
 
+/* the menu bar's part of the screen */
+static void inval_bar(Win *w)
+{
+	Layout l;
+	Rect s, r;
+
+	layout(w, &l);
+	win_screen(w, &s);
+	r = l.menu;
+	r.l += s.l; r.r += s.l; r.t += s.t; r.b += s.t;
+	invalidate_screen(&r);
+}
+
 /*
  * Track a menu. owner gets M_INITMENU and the command.
  * With a menu bar: start = the menu to open. Without (single != 0):
@@ -2021,8 +2136,8 @@ static int track_menu(Win *owner, int start, Menu *single, int x, int y,
 				menu_cur = cur;
 				menu_item_rect(owner, cur, &r);
 				px = s.l + r.l;
-				py = s.t + r.b + 1;
-				invalidate(owner);
+				py = s.t + r.b;
+				inval_bar(owner);
 				send(owner, M_INITMENU, cur, 0);
 			}
 			repaint_now();
@@ -2051,10 +2166,7 @@ static int track_menu(Win *owner, int start, Menu *single, int x, int y,
 				break;
 			if (h < -1)
 				h = -1;
-			if (h != p.sel) {
-				p.sel = h;
-				popup_draw(&p);
-			}
+			popup_select(&p, h);
 			if (held)
 				dragged = 1;
 			break;
@@ -2066,7 +2178,8 @@ static int track_menu(Win *owner, int start, Menu *single, int x, int y,
 				if (i != cur) {
 					popup_close(&p);
 					cur = i;
-				}
+				} else
+					done = 1;	/* its title again: close */
 				break;
 			}
 			h = popup_hit(&p, ptr_x, ptr_y);
@@ -2077,8 +2190,7 @@ static int track_menu(Win *owner, int start, Menu *single, int x, int y,
 				done = 1;	/* clicked outside: close */
 				break;
 			}
-			p.sel = h;
-			popup_draw(&p);
+			popup_select(&p, h);
 			break;
 		case E_UP:
 			held = 0;
@@ -2110,9 +2222,8 @@ static int track_menu(Win *owner, int start, Menu *single, int x, int y,
 					if (p.m->items[i].text)
 						break;
 				}
-				p.sel = i;
-				popup_draw(&p);
-			} else if (k == K_ENTER) {
+				popup_select(&p, i);
+			} else if (k == K_ENTER || k == ' ') {
 				if (p.sel >= 0 && !(p.m->items[p.sel].flags & MF_GRAY)) {
 					result = p.m->items[p.sel].id;
 					done = 1;
@@ -2140,7 +2251,8 @@ static int track_menu(Win *owner, int start, Menu *single, int x, int y,
 	popup_close(&p);
 	menu_owner = 0;
 	menu_cur = -1;
-	invalidate(owner);
+	if (!single && !owner->dead)
+		inval_bar(owner);
 	repaint_now();
 	hw_flush();
 	return result;
@@ -2151,46 +2263,48 @@ int popup_menu(Win *owner, Menu *m, int x, int y)
 	return track_menu(owner, 0, m, x, y, 0, buttons != 0);
 }
 
-static void open_system_menu(Win *w, int by_key)
+static void open_system_menu(Win *w, int by_key, int x, int y)
 {
 	Rect s;
 	int id;
 
 	win_screen(w, &s);
 	sys_dbl_cmd = 0;
-	if (!by_key) {
-		sys_time = last_click_time;
-		if (w->state == W_MIN) {
-			sys_box = s;
-			sys_dbl_cmd = SC_RESTORE;
-		} else {
-			set_rect(&sys_box, s.l + bsize(w), s.t + bsize(w),
-				 s.l + bsize(w) + CAP_H, s.t + bsize(w) + CAP_H);
+	if (x < 0) {
+		x = s.l + bsize(w);
+		y = s.t + bsize(w) + CAP_H;
+		if (!by_key) {
+			/* double clicking the icon closes the window */
+			sys_time = last_click_time;
+			set_rect(&sys_box, s.l, s.t, s.l + bsize(w) + 14, s.t + bsize(w) + CAP_H);
 			sys_dbl_cmd = SC_CLOSE;
 		}
 	}
-	if (w->state == W_MIN)
-		id = track_menu(w, 0, system_menu(w), s.l, s.t > 100 ? s.t - 95 : s.b, by_key, 0);
-	else
-		id = track_menu(w, 0, system_menu(w), s.l + bsize(w), s.t + bsize(w) + CAP_H + 1,
-				by_key, buttons != 0);
+	id = track_menu(w, 0, system_menu(w), x, y, by_key, buttons != 0);
 	sys_dbl_cmd = 0;
-	if (id)
+	if (id && !w->dead) {
+		if (id == SC_MAXIMIZE && w->state == W_MAX)
+			id = SC_RESTORE;
 		send(w, M_COMMAND, id, 0);
+	}
+}
+
+void window_menu(Win *w, int x, int y)
+{
+	open_system_menu(w, 0, x, y);
 }
 
 static void open_menu(Win *w, int i, int by_key)
 {
 	int id = track_menu(w, i, 0, 0, 0, by_key, buttons != 0);
 
-	if (id)
+	if (id && !w->dead)
 		send(w, M_COMMAND, id, 0);
 }
 
 /* ---------------------------------------------------------------- */
 /* Dispatching                                                       */
 /* ---------------------------------------------------------------- */
-
 
 static void client_point(Win *w, int x, int y, int *cx, int *cy)
 {
@@ -2201,33 +2315,49 @@ static void client_point(Win *w, int x, int y, int *cx, int *cy)
 	*cy = y - oy;
 }
 
-static Win *mdi_child_of(Win *w)
+/* a click outside the open popup (the launcher) closes it: 1 = the
+ * click is used up by that */
+static int close_popups(Win *w)
 {
-	for (; w; w = w->parent)
-		if (w->style & S_MDI)
-			return w;
-	return 0;
+	Win *c, *top = win_top(w);
+	int closed = 0;
+
+	if (top && (top->style & S_NOACTIVATE))
+		return 0;		/* (the panel: it knows what to do) */
+	for (c = root->child; c; c = c->next)
+		if ((c->style & S_POPUP) && !c->dead && win_shown(c) && c != top) {
+			send(c, M_CLOSE, 0, 0);
+			closed = 1;
+		}
+	return closed && w == root;
 }
 
 static void mouse_down(Event *e)
 {
 	int ht, cx, cy, dbl;
-	Win *w = find_hit(root, e->x, e->y, &ht), *m;
+	Win *w = find_hit(root, e->x, e->y, &ht);
 
 	if (modal && !is_child_of(w, modal)) {
 		beep();
 		win_activate(modal);
 		return;
 	}
+	if (close_popups(w))
+		return;
 	if (w->style & S_DISABLED)
 		return;
 	if (e->button == B_RIGHT) {
+		if (w != root && !(win_top(w)->style & S_NOACTIVATE))
+			win_activate(w);
 		if (ht == HT_CLIENT) {
 			client_point(w, e->x, e->y, &cx, &cy);
 			capture = w;
 			capture_button = B_RIGHT;
 			send(w, M_RDOWN, cx, cy);
-		}
+			if (!(buttons & B_RIGHT))
+				capture = 0;
+		} else if (ht == HT_CAPTION || ht == HT_SYSMENU)
+			open_system_menu(w, 0, e->x, e->y);
 		return;
 	}
 
@@ -2240,11 +2370,8 @@ static void mouse_down(Event *e)
 	last_click_x = e->x;
 	last_click_y = e->y;
 
-	if (w != root)
+	if (w != root && !(win_top(w)->style & S_NOACTIVATE))
 		win_activate(w);
-	m = mdi_child_of(w);
-	if (m)
-		win_activate(m);
 
 	switch (ht) {
 	case HT_CAPTION:
@@ -2252,13 +2379,15 @@ static void mouse_down(Event *e)
 			win_set_state(w, w->state == W_MAX ? W_NORMAL : W_MAX);
 		else if (w->state != W_MAX)
 			track(w, HT_CAPTION, 0);
+		else if (w->parent == root && unmaximize_drag(w))
+			track(w, HT_CAPTION, 0);
 		return;
 	case HT_SYSMENU:
 		if (dbl) {
 			send(w, M_COMMAND, SC_CLOSE, 0);
 			return;
 		}
-		open_system_menu(w, 0);
+		open_system_menu(w, 0, -1, -1);
 		return;
 	case HT_MIN:
 		if (track_caption_button(w, HT_MIN))
@@ -2267,6 +2396,10 @@ static void mouse_down(Event *e)
 	case HT_MAX:
 		if (track_caption_button(w, HT_MAX))
 			send(w, M_COMMAND, w->state == W_MAX ? SC_RESTORE : SC_MAXIMIZE, 0);
+		return;
+	case HT_CLOSE:
+		if (track_caption_button(w, HT_CLOSE))
+			send(w, M_COMMAND, SC_CLOSE, 0);
 		return;
 	case HT_MENU:
 		{
@@ -2279,31 +2412,20 @@ static void mouse_down(Event *e)
 	case HT_HSCROLL:
 		track_scroll(w, ht == HT_VSCROLL);
 		return;
-	case HT_ICON:
-		if (dbl) {
-			send(w, M_COMMAND, SC_RESTORE, 0);
-			return;
-		}
-		if (!track(w, HT_ICON, 0))
-			open_system_menu(w, 0);
-		return;
 	case HT_CLIENT:
-		if (w == root) {
-			if (dbl)
-				task_list();
-			return;
-		}
-		if (w->style & S_TABSTOP)
+		if ((w->style & S_TABSTOP) && w != root)
 			win_set_focus(w);
 		client_point(w, e->x, e->y, &cx, &cy);
 		capture = w;
 		capture_button = B_LEFT;
 		send(w, dbl ? M_LDBL : M_LDOWN, cx, cy);
+		if (!(buttons & B_LEFT))
+			capture = 0;	/* (a menu or dialog had the button up) */
 		return;
 	case HT_BORDER:
 		return;
 	default:
-		if (ht >= HT_LEFT && w->state == W_NORMAL)
+		if (ht >= HT_LEFT && sizable(w))
 			track(w, ht, 0);
 		return;
 	}
@@ -2321,6 +2443,46 @@ static void mouse_up(Event *e)
 	send(w, e->button == B_LEFT ? M_LUP : M_RUP, cx, cy);
 }
 
+/* the title bar button under the pointer is drawn lit */
+static void set_cap_hover(Win *w, int ht)
+{
+	if (w == cap_hover_win && ht == cap_hover_ht)
+		return;
+	if (cap_hover_win && !cap_hover_win->dead) {
+		Win *o = cap_hover_win;
+		cap_hover_win = 0;
+		invalidate(o);
+	}
+	cap_hover_win = w;
+	cap_hover_ht = ht;
+	if (w) {
+		Layout l;
+		Rect s, r;
+		layout(w, &l);
+		win_screen(w, &s);
+		set_rect(&r, s.l + cap_button_x(w, &l, ht), s.t + l.cap.t,
+			 s.l + cap_button_x(w, &l, ht) + BTN, s.t + l.cap.b);
+		invalidate_screen(&r);
+	}
+}
+
+static void set_hover(Win *w)
+{
+	Win *old = hover_win;
+
+	if (w == old)
+		return;
+	hover_win = w;
+	if (old && !old->dead) {
+		old->hover = 0;
+		send(old, M_HOVER, 0, 0);
+	}
+	if (w) {
+		w->hover = 1;
+		send(w, M_HOVER, 1, 0);
+	}
+}
+
 static void mouse_move(void)
 {
 	int ht, cx, cy, shape;
@@ -2333,34 +2495,42 @@ static void mouse_move(void)
 	}
 	w = find_hit(root, ptr_x, ptr_y, &ht);
 	shape = PTR_ARROW;
-	if (modal && !is_child_of(w, modal))
-		;
-	else if (ht >= HT_LEFT && w->state == W_NORMAL)
-		shape = size_pointer(ht);
-	else if (ht == HT_CLIENT && w != root) {
-		client_point(w, ptr_x, ptr_y, &cx, &cy);
-		shape = send(w, M_CURSOR, cx, cy);
-		if (shape <= 0)
-			shape = PTR_ARROW;
+	if (modal && !is_child_of(w, modal)) {
+		set_cap_hover(0, 0);
+		set_hover(0);
+	} else {
+		set_cap_hover((ht >= HT_MIN && ht <= HT_CLOSE) ? w : 0, ht);
+		set_hover(ht == HT_CLIENT ? w : 0);
+		if (ht >= HT_LEFT && sizable(w))
+			shape = size_pointer(ht);
+		else if (ht == HT_CLIENT) {
+			client_point(w, ptr_x, ptr_y, &cx, &cy);
+			shape = send(w, M_CURSOR, cx, cy);
+			if (shape <= 0)
+				shape = PTR_ARROW;
+		}
 	}
 	set_pointer(shape);
 }
 
-static void switch_next(void)
+/* Alt+Tab: the window used before this one (the windows are kept in the
+ * order they were last used); Alt+Shift+Tab: the one used longest ago */
+static void switch_window(int back)
 {
-	Win *c, *bottom = 0;
+	Win *c, *pick = 0;
 
 	if (modal)
 		return;
-	for (c = root->child; c; c = c->next)
-		if (!(c->style & S_HIDDEN) && c != active) {
-			bottom = c;
-			break;
-		}
-	if (bottom) {
-		if (bottom->state == W_MIN)
-			win_set_state(bottom, bottom->was_max ? W_MAX : W_NORMAL);
-		win_activate(bottom);
+	for (c = root->child; c; c = c->next) {
+		if (c == active || (c->style & (S_HIDDEN | S_NOTASK | S_NOACTIVATE)) || c->dead)
+			continue;
+		if (!back || !pick)
+			pick = c;
+	}
+	if (pick) {
+		if (pick->state == W_MIN)
+			win_set_state(pick, pick->was_max ? W_MAX : W_NORMAL);
+		win_activate(pick);
 	}
 }
 
@@ -2368,28 +2538,30 @@ static void key(int k)
 {
 	Win *f, *top = active;
 
-	if (k == (K_ALT | K_TAB)) {
-		switch_next();
+	if (k == (K_ALT | K_TAB) || k == (K_ALT | K_SHIFT | K_TAB)) {
+		switch_window(k & K_SHIFT);
 		return;
 	}
-	if (k == K_START) {
+	if (k == K_START || k == (K_ALT | K_F1) || k == (K_CTRL | K_ESC)) {
 		if (!modal)
-			task_list();
+			launcher_toggle();
+		return;
+	}
+	if (k == (K_ALT | (K_F1 + 1))) {
+		if (!modal)
+			run_dialog();
 		return;
 	}
 	if (top && k == (K_ALT | (K_F1 + 3))) {
 		send(top, M_COMMAND, SC_CLOSE, 0);
 		return;
 	}
-	if (top && k == (K_ALT | ' ')) {
-		open_system_menu(top, 1);
+	if (top && (k == (K_ALT | ' ') || k == (K_ALT | (K_F1 + 2)))) {
+		open_system_menu(top, 1, -1, -1);
 		return;
 	}
-	if (top && k == (K_ALT | '-') && top->active) {
-		open_system_menu(top->active, 1);
-		return;
-	}
-	if (top && top->menu && !modal && (k == (K_F1 + 9) || ((k & K_ALT) && (k & 0xFF) > ' '))) {
+	if (top && top->menu && !modal && (k == (K_F1 + 9) || ((k & K_ALT) && (k & 0xFF) > ' ' &&
+						!(k & (K_CTRL | K_SHIFT)) && (k & 0xFF00) == K_ALT))) {
 		int i, c = k & 0xFF;
 		if (k == K_F1 + 9) {
 			open_menu(top, 0, 1);
@@ -2444,7 +2616,7 @@ int dialog_run(Win *dlg)
 	modal = old_modal;
 	result = dlg->result;
 	win_destroy(dlg);
-	if (owner && !owner->dead)
+	if (owner && !owner->dead && win_shown(win_top(owner)))
 		win_activate(win_top(owner));
 	return result;
 }
@@ -2505,18 +2677,9 @@ int def_proc(Win *w, int msg, int a, int b)
 		case SC_MINIMIZE: win_set_state(w, W_MIN); return 1;
 		case SC_MAXIMIZE: win_set_state(w, W_MAX); win_activate(w); return 1;
 		case SC_CLOSE: send(w, M_CLOSE, 0, 0); return 1;
-		case SC_MOVE: track(w, w->state == W_MIN ? HT_ICON : HT_CAPTION, 1); return 1;
+		case SC_MOVE: track(w, HT_CAPTION, 1); return 1;
 		case SC_SIZE: track(w, HT_BOTTOMRIGHT, 1); return 1;
-		case SC_SWITCH: task_list(); return 1;
-		case SC_NEXT:
-			if (w->parent && w->parent->child && w->parent->child != w) {
-				Win *c = w->parent->child;
-				while (c && (!(c->style & S_MDI) || c == w))
-					c = c->next;
-				if (c)
-					win_activate(c);
-			}
-			return 1;
+		case SC_SWITCH: launcher_toggle(); return 1;
 		}
 		if ((w->style & S_DIALOG) && (a == ID_OK || a == ID_CANCEL)) {
 			dialog_end(w, a);
@@ -2526,8 +2689,8 @@ int def_proc(Win *w, int msg, int a, int b)
 	case M_KEY:
 		if (w->style & S_DIALOG) {
 			Win *f = win_focus(), *d;
-			if (a == K_TAB || a == (K_ALT | K_TAB)) {
-				Win *n = next_tab(w, f, 0);
+			if (a == K_TAB || a == (K_SHIFT | K_TAB)) {
+				Win *n = next_tab(w, f, a & K_SHIFT);
 				if (n)
 					win_set_focus(n);
 				return 1;
@@ -2546,10 +2709,6 @@ int def_proc(Win *w, int msg, int a, int b)
 				return 1;
 			}
 		}
-		if ((w->style & S_MDI) && a == (K_CTRL | (K_F1 + 3))) {
-			send(w, M_COMMAND, SC_CLOSE, 0);
-			return 1;
-		}
 		return 0;
 	case M_CURSOR:
 		return PTR_ARROW;
@@ -2560,102 +2719,17 @@ int def_proc(Win *w, int msg, int a, int b)
 static int root_proc(Win *w, int msg, int a, int b)
 {
 	if (msg == M_PAINT) {
-		fill(0, 0, SCR_W, SCR_H, col_desktop);
+		fill(0, 0, SCR_W, SCR_H, C_INDIGO);
 		return 1;
 	}
 	return 0;
 }
 
-/* ---------------------------------------------------------------- */
-/* Arranging windows                                                 */
-/* ---------------------------------------------------------------- */
-
-static int arrangeable(Win *c)
-{
-	return !(c->style & (S_HIDDEN | S_CHILD | S_DIALOG)) && c->state != W_MIN &&
-	       ((c->style & S_THICK) || c->parent != root);
-}
-
-void cascade(Win *p)
-{
-	Win *c;
-	Rect cl;
-	int n = 0, x = 0, y = 0, w, h;
-
-	win_client(p, &cl);
-	for (c = p->child; c; c = c->next)
-		if (arrangeable(c))
-			n++;
-	w = cl.r * 3 / 4;
-	h = cl.b * 3 / 4;
-	if (w < 120) w = cl.r;
-	if (h < 80) h = cl.b;
-	for (c = p->child; c; c = c->next) {
-		if (!arrangeable(c))
-			continue;
-		if (c->state == W_MAX)
-			win_set_state(c, W_NORMAL);
-		win_move(c, x, y, w, h);
-		x += CAP_H + 2;
-		y += CAP_H + 2;
-		if (x + w > cl.r || y + h > cl.b)
-			x = y = 0;
-	}
-}
-
-void tile(Win *p)
-{
-	Win *c;
-	Rect cl;
-	int n = 0, i = 0, cols, rows, w, h, bottom = 0;
-
-	win_client(p, &cl);
-	for (c = p->child; c; c = c->next) {
-		if (arrangeable(c))
-			n++;
-		else if (c->state == W_MIN && !(c->style & S_HIDDEN))
-			bottom = ICON_H;
-	}
-	if (!n)
-		return;
-	cols = 1;
-	while (cols * cols < n)
-		cols++;
-	rows = (n + cols - 1) / cols;
-	w = cl.r / cols;
-	h = (cl.b - bottom) / rows;
-	for (c = p->child; c; c = c->next) {
-		if (!arrangeable(c))
-			continue;
-		if (c->state == W_MAX)
-			win_set_state(c, W_NORMAL);
-		win_move(c, (i % cols) * w, (i / cols) * h, w, h);
-		i++;
-	}
-}
-
-void arrange_icons(Win *p)
-{
-	Win *c;
-
-	for (c = p->child; c; c = c->next)
-		if (c->state == W_MIN) {
-			invalidate(c);
-			c->ix = -1;
-			c->iy = -10000;		/* out of the way while placing */
-		}
-	for (c = p->child; c; c = c->next)
-		if (c->state == W_MIN) {
-			place_icon(c);
-			invalidate(c);
-		}
-}
-
 /*
- * The screen changes size (Control Panel, Display): maximized windows
+ * The screen changes size (System Settings, Display): maximized windows
  * fill the new one, the others keep their place on the TV if they can,
  * or are moved onto the screen (and made smaller if they have to be and
- * can be), and icons stay at the same distance from the bottom.
+ * can be).
  */
 static void shift_rect(Rect *r, int d)
 {
@@ -2666,9 +2740,9 @@ int screen_margin;
 
 void set_screen_margin(int m)
 {
-	int old_h = SCR_H, copy = wm_copy, b, d = screen_margin - m;
+	int copy = wm_copy, d = screen_margin - m;
 	Win *w;
-	Rect r, c;
+	Rect r;
 
 	if (m == screen_margin)
 		return;
@@ -2676,22 +2750,19 @@ void set_screen_margin(int m)
 	hw_margin(m);
 	set_rect(&root->r, 0, 0, SCR_W, SCR_H);
 	wm_copy = 0;
+	desktop_resize();
 	for (w = root->child; w; w = w->next) {
+		if (w->style & S_TOPMOST)
+			continue;
 		shift_rect(&w->nr, d);
 		fit_screen(&w->nr, w->style & S_THICK);
-		if (w->state == W_MIN) {
-			if (w->ix < 0)
-				continue;
-			w->iy += SCR_H - old_h;
-			if (w->ix > SCR_W - ICON_W) w->ix = SCR_W - ICON_W;
-			if (w->iy > SCR_H - ICON_H) w->iy = SCR_H - ICON_H;
-			if (w->ix < 0) w->ix = 0;
-			if (w->iy < 0) w->iy = 0;
-		} else if (w->state == W_MAX) {
-			b = bsize(w);
-			win_client(root, &c);
-			win_move(w, -b, -b, c.r + 2 * b, c.b + 2 * b);
-		} else {
+		if (w->state == W_MAX) {
+			fit_max(w);
+			win_client(w, &r);
+			send(w, M_SIZE, r.r, r.b);
+		} else if (w->state == W_MIN)
+			w->r = w->nr;
+		else {
 			r = w->r;
 			shift_rect(&r, d);
 			fit_screen(&r, w->style & S_THICK);
@@ -2718,86 +2789,4 @@ void wm_init(void)
 	invalidate(root);
 	last_tick = hw_frames();
 	set_pointer(PTR_ARROW);
-}
-
-/* ---------------------------------------------------------------- */
-/* Task List (Ctrl+Esc, or double click on the desktop)              */
-/* ---------------------------------------------------------------- */
-
-#define TL_LIST		100
-#define TL_SWITCH	101
-#define TL_END		102
-#define TL_CASCADE	103
-#define TL_TILE		104
-#define TL_ARRANGE	105
-
-static int tl_sel;			/* the list's choice, kept when it closes */
-
-static int tasklist_proc(Win *w, int msg, int a, int b)
-{
-	if (msg == M_COMMAND) {
-		Win *list = ctl_find(w, TL_LIST);
-		tl_sel = list_sel(list);
-		switch (a) {
-		case TL_LIST:
-			if (b == N_DBLCLK)
-				dialog_end(w, TL_SWITCH);
-			return 1;
-		case TL_SWITCH: case TL_END:
-			if (list_sel(list) >= 0)
-				dialog_end(w, a);
-			return 1;
-		case ID_OK:
-			dialog_end(w, TL_SWITCH);
-			return 1;
-		case TL_CASCADE: case TL_TILE: case TL_ARRANGE:
-			dialog_end(w, a);
-			return 1;
-		}
-	}
-	return def_proc(w, msg, a, b);
-}
-
-void task_list(void)
-{
-	Win *tasks[32], *c, *d, *list, *t;
-	int n = 0, i, r, sel;
-
-	if (modal)
-		return;
-	for (c = root->child; c; c = c->next)
-		if (!(c->style & (S_HIDDEN | S_DIALOG)) && n < 32)
-			tasks[n++] = c;
-	d = dialog_create(0, 272, 104, "Task List", tasklist_proc, 0);
-	list = ctl_list(d, 6, 6, 260, 52, TL_LIST);
-	for (i = n - 1; i >= 0; i--)		/* the top window first */
-		list_add(list, tasks[i]->text, 0);
-	list_set_sel(list, 0);
-	ctl_button(d, 6, 64, 84, 14, "&Switch To", TL_SWITCH, 1);
-	ctl_button(d, 94, 64, 84, 14, "&End Task", TL_END, 0);
-	ctl_button(d, 182, 64, 84, 14, "Cancel", ID_CANCEL, 0);
-	ctl_button(d, 6, 84, 84, 14, "C&ascade", TL_CASCADE, 0);
-	ctl_button(d, 94, 84, 84, 14, "&Tile", TL_TILE, 0);
-	ctl_button(d, 182, 84, 84, 14, "Arrange &Icons", TL_ARRANGE, 0);
-	win_set_focus(list);
-	tl_sel = -1;
-	r = dialog_run(d);
-	sel = n - 1 - tl_sel;		/* (the list itself is gone by now) */
-	t = (sel >= 0 && sel < n) ? tasks[sel] : 0;
-	switch (r) {
-	case TL_SWITCH:
-		if (t && !t->dead) {
-			if (t->state == W_MIN)
-				win_set_state(t, t->was_max ? W_MAX : W_NORMAL);
-			win_activate(t);
-		}
-		break;
-	case TL_END:
-		if (t && !t->dead)
-			send(t, M_CLOSE, 0, 0);
-		break;
-	case TL_CASCADE: cascade(root); break;
-	case TL_TILE: tile(root); break;
-	case TL_ARRANGE: arrange_icons(root); break;
-	}
 }

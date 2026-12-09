@@ -12,7 +12,7 @@
 #include <sys/stat.h>
 #include "win.h"
 
-#define UI_FONT		F_BOLD
+#define UI_FONT		F_NORMAL
 
 static void notify(Win *w, int code)
 {
@@ -30,45 +30,34 @@ static int has_focus(Win *w)
 
 #define PRESSED(w)	((w)->hpos)		/* (scroll fields are free) */
 
+/* flat and rounded: a face a little lighter than the window, an outline
+ * that lights up in the accent colour when the pointer is over it or it
+ * has the keyboard; pressed, it fills with the selection colour */
 static int button_proc(Win *w, int msg, int a, int b)
 {
 	Rect c;
-	int W, H, tw, x, y, d, col;
+	int W, H, tw, x, y, col, edge, face;
 
 	switch (msg) {
 	case M_PAINT:
 		win_client(w, &c);
 		W = c.r;
 		H = c.b;
-		d = (w->style & S_DEFAULT) ? 1 : 0;
-		/* black border with the corners cut */
-		hline(1, W - 1, 0, C_BLACK);
-		hline(1, W - 1, H - 1, C_BLACK);
-		vline(0, 1, H - 1, C_BLACK);
-		vline(W - 1, 1, H - 1, C_BLACK);
-		if (d)
-			frame(1, 1, W - 1, H - 1, C_BLACK);
-		fill(1 + d, 1 + d, W - 1 - d, H - 1 - d, C_SILVER);
-		if (PRESSED(w)) {
-			hline(1 + d, W - 1 - d, 1 + d, C_GRAY);
-			vline(1 + d, 1 + d, H - 1 - d, C_GRAY);
-		} else {
-			hline(1 + d, W - 2 - d, 1 + d, C_WHITE);
-			vline(1 + d, 1 + d, H - 2 - d, C_WHITE);
-			hline(1 + d, W - 1 - d, H - 2 - d, C_GRAY);
-			vline(W - 2 - d, 1 + d, H - 1 - d, C_GRAY);
-			if (W > 30) {
-				hline(2 + d, W - 1 - d, H - 3 - d, C_GRAY);
-				vline(W - 3 - d, 2 + d, H - 1 - d, C_GRAY);
-			}
+		face = PRESSED(w) ? C_SELECT : C_LINE;
+		edge = (w->hover || has_focus(w) || PRESSED(w)) && !(w->style & S_DISABLED) ? C_ACCENT
+		       : (w->style & S_DEFAULT) ? C_SILVER : C_GRAY;
+		round_fill(1, 1, W - 1, H - 1, face);
+		round_frame(0, 0, W, H, edge);
+		if (w->icon) {
+			/* a small icon instead of a label */
+			draw_icon((W - 8) / 2, (H - 8) / 2, w->icon, 8);
+			return 1;
 		}
 		tw = text_mn_w(w->text, UI_FONT);
-		x = (W - tw) / 2 + (PRESSED(w) ? 1 : 0);
-		y = (H - FONT_H) / 2 + (PRESSED(w) ? 1 : 0);
-		col = (w->style & S_DISABLED) ? C_GRAY : w->fg;
+		x = (W - tw) / 2;
+		y = (H - FONT_H) / 2;
+		col = (w->style & S_DISABLED) ? C_GRAY : w->fg ? w->fg : C_WHITE;
 		text_mn(x, y, w->text, col, UI_FONT);
-		if (has_focus(w))
-			dotted_frame(x - 2, y - 1, x + tw + 2, y + FONT_H + 1);
 		return 1;
 	case M_LDOWN:
 	case M_LDBL:
@@ -106,6 +95,7 @@ static int button_proc(Win *w, int msg, int a, int b)
 		}
 		return 0;
 	case M_FOCUS:
+	case M_HOVER:
 		invalidate(w);
 		return 1;
 	}
@@ -150,7 +140,7 @@ static int label_proc(Win *w, int msg, int a, int b)
 		}
 		if (*e && *e != '\n' && sp)
 			e = sp;
-		textn(0, y, s, e - s, C_BLACK, UI_FONT);
+		textn(0, y, s, e - s, w->fg ? w->fg : C_WHITE, UI_FONT);
 		y += LINE_H;
 		s = (*e == '\n' || *e == ' ') ? e + 1 : e;
 	}
@@ -192,9 +182,16 @@ Win *ctl_icon(Win *p, int x, int y, const unsigned char *icon)
 
 typedef struct {
 	char buf[256];
-	int len, cur, scroll;
-	char caret, all;		/* caret shown; all the text selected */
+	int len, cur, anchor, scroll;	/* caret, the other end of the selection */
+	char caret, dragging;
 } Edit;
+
+static int edit_sel(Edit *e, int *a, int *b)
+{
+	*a = e->cur < e->anchor ? e->cur : e->anchor;
+	*b = e->cur < e->anchor ? e->anchor : e->cur;
+	return *a != *b;
+}
 
 static void edit_fix_scroll(Win *w, Edit *e)
 {
@@ -206,17 +203,51 @@ static void edit_fix_scroll(Win *w, Edit *e)
 		e->scroll = e->cur;
 	for (;;) {
 		x = textn_w(e->buf + e->scroll, e->cur - e->scroll, UI_FONT);
-		if (x <= c.r - 5 || e->scroll >= e->cur)
+		if (x <= c.r - 7 || e->scroll >= e->cur)
 			break;
 		e->scroll++;
 	}
+}
+
+/* the character position at x */
+static int edit_pos(Edit *e, int x)
+{
+	int i;
+
+	for (i = e->scroll; i < e->len; i++)
+		if (3 + textn_w(e->buf + e->scroll, i - e->scroll + 1, UI_FONT)
+		    - char_w((unsigned char)e->buf[i], UI_FONT) / 2 > x)
+			break;
+	return i;
+}
+
+/* replace the selection with s */
+static int edit_insert(Edit *e, const char *s, int n)
+{
+	int a, b;
+
+	edit_sel(e, &a, &b);
+	if (e->len - (b - a) + n > (int)sizeof e->buf - 1) {
+		beep();
+		return 0;
+	}
+	memmove(e->buf + a + n, e->buf + b, e->len - b + 1);
+	memcpy(e->buf + a, s, n);
+	e->len += n - (b - a);
+	e->cur = e->anchor = a + n;
+	return 1;
+}
+
+static int is_word(int c)
+{
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
 }
 
 static int edit_proc(Win *w, int msg, int a, int b)
 {
 	Edit *e = w->data;
 	Rect c;
-	int x, i;
+	int x, i, s0, s1, sel, k, shift, changed = 0;
 
 	switch (msg) {
 	case M_CREATE:
@@ -227,90 +258,135 @@ static int edit_proc(Win *w, int msg, int a, int b)
 		return 1;
 	case M_PAINT:
 		win_client(w, &c);
-		fill(0, 0, c.r, c.b, C_WHITE);
-		x = 2;
-		if (e->all && has_focus(w) && e->len) {
-			int tw = textn_w(e->buf + e->scroll, e->len - e->scroll, UI_FONT);
-			fill(x - 1, 1, x + tw + 1, c.b - 1, col_hilite);
-			textn(x, (c.b - FONT_H) / 2, e->buf + e->scroll, e->len - e->scroll,
-			      C_WHITE, UI_FONT);
-		} else
-			textn(x, (c.b - FONT_H) / 2, e->buf + e->scroll, e->len - e->scroll,
-			      C_BLACK, UI_FONT);
-		if (has_focus(w) && e->caret && !e->all) {
+		fill(0, 0, c.r, c.b, C_BLACK);
+		x = 3;
+		sel = has_focus(w) && edit_sel(e, &s0, &s1);
+		if (sel) {
+			if (s0 < e->scroll)
+				s0 = e->scroll;
+			fill(x + textn_w(e->buf + e->scroll, s0 - e->scroll, UI_FONT), 1,
+			     x + textn_w(e->buf + e->scroll, s1 - e->scroll, UI_FONT), c.b - 1, C_SELECT);
+		}
+		textn(x, (c.b - FONT_H) / 2, e->buf + e->scroll, e->len - e->scroll,
+		      (w->style & S_DISABLED) ? C_GRAY : C_WHITE, UI_FONT);
+		if (has_focus(w) && e->caret && !sel) {
 			x += textn_w(e->buf + e->scroll, e->cur - e->scroll, UI_FONT);
-			vline(x - 1, 1, c.b - 1, C_BLACK);
+			vline(x - 1, 2, c.b - 2, C_WHITE);
 		}
 		return 1;
 	case M_FOCUS:
 		e->caret = 1;
-		e->all = a ? 1 : 0;
+		if (a) {
+			/* the keyboard came: the whole text selected */
+			e->anchor = 0;
+			e->cur = e->len;
+			edit_fix_scroll(w, e);
+		}
 		set_timer(w, a ? 30 : 0);
-		invalidate(w);
+		invalidate(w);		/* (and its outline) */
 		return 1;
 	case M_TIMER:
 		e->caret = !e->caret;
 		invalidate(w);
 		return 1;
 	case M_LDOWN:
-	case M_LDBL:
-		e->all = (msg == M_LDBL);
-		for (i = e->scroll; i < e->len; i++)
-			if (2 + textn_w(e->buf + e->scroll, i - e->scroll + 1, UI_FONT)
-			    - char_w((unsigned char)e->buf[i], UI_FONT) / 2 > a)
-				break;
-		e->cur = i;
+		e->cur = edit_pos(e, a);
+		e->anchor = e->cur;
 		e->caret = 1;
+		e->dragging = 1;
 		invalidate(w);
+		return 1;
+	case M_LDBL:
+		/* a word */
+		i = edit_pos(e, a);
+		for (s0 = i; s0 > 0 && is_word((unsigned char)e->buf[s0 - 1]); s0--)
+			;
+		for (s1 = i; s1 < e->len && is_word((unsigned char)e->buf[s1]); s1++)
+			;
+		e->anchor = s0;
+		e->cur = s1;
+		invalidate(w);
+		return 1;
+	case M_MOVE:
+		if (e->dragging) {
+			i = edit_pos(e, a < 0 ? 0 : a);
+			if (a < 0 && e->scroll > 0)
+				i = --e->scroll;
+			if (i != e->cur) {
+				e->cur = i;
+				edit_fix_scroll(w, e);
+				invalidate(w);
+			}
+		}
+		return 1;
+	case M_LUP:
+		e->dragging = 0;
 		return 1;
 	case M_CURSOR:
 		return PTR_IBEAM;
 	case M_KEY:
-		if (e->all && ((a >= 32 && a < 127) || a == K_BS || a == K_DEL)) {
-			e->len = e->cur = e->scroll = 0;
-			e->buf[0] = 0;
-			e->all = 0;
-			if (a == K_BS || a == K_DEL) {
-				invalidate(w);
-				notify(w, N_CHANGE);
-				return 1;
-			}
-		}
-		e->all = 0;
-		if (a >= 32 && a < 127) {
-			if (e->len >= (int)sizeof e->buf - 1) {
-				beep();
-				return 1;
-			}
-			memmove(e->buf + e->cur + 1, e->buf + e->cur, e->len - e->cur + 1);
-			e->buf[e->cur++] = a;
-			e->len++;
-		} else if (a == K_BS) {
-			if (e->cur > 0) {
-				memmove(e->buf + e->cur - 1, e->buf + e->cur, e->len - e->cur + 1);
-				e->cur--;
-				e->len--;
-			}
-		} else if (a == K_DEL) {
-			if (e->cur < e->len) {
-				memmove(e->buf + e->cur, e->buf + e->cur + 1, e->len - e->cur);
-				e->len--;
-			}
-		} else if (a == K_LEFT) {
-			if (e->cur > 0) e->cur--;
-		} else if (a == K_RIGHT) {
-			if (e->cur < e->len) e->cur++;
-		} else if (a == K_HOME) {
-			e->cur = 0;
-		} else if (a == K_END) {
+		shift = a & K_SHIFT;
+		k = a & ~K_SHIFT;
+		sel = edit_sel(e, &s0, &s1);
+		if (a == CTRL('a')) {
+			e->anchor = 0;
 			e->cur = e->len;
+		} else if (a == CTRL('c') || a == CTRL('x')) {
+			if (sel)
+				clip_set(e->buf + s0, s1 - s0);
+			if (a == CTRL('x') && sel)
+				changed = edit_insert(e, "", 0);
+		} else if (a == CTRL('v')) {
+			int n;
+			const char *p = clip_get(&n);
+			char one[256];
+			/* one line of it */
+			for (i = 0; p && i < n && i < (int)sizeof one - 1 && p[i] != '\n'; i++)
+				one[i] = (p[i] == '\t') ? ' ' : p[i];
+			changed = i && edit_insert(e, one, i);
+		} else if (a >= 32 && a < 127) {
+			char ch = a;
+			changed = edit_insert(e, &ch, 1);
+		} else if (a == K_BS) {
+			if (!sel && e->cur > 0)
+				e->anchor = e->cur - 1;
+			changed = edit_insert(e, "", 0);
+		} else if (a == K_DEL) {
+			if (!sel && e->cur < e->len)
+				e->anchor = e->cur + 1;
+			changed = edit_insert(e, "", 0);
+		} else if (k == K_LEFT || k == K_RIGHT || k == K_HOME || k == K_END ||
+			   k == (K_CTRL | K_LEFT) || k == (K_CTRL | K_RIGHT)) {
+			if (!shift && sel && (k == K_LEFT || k == K_RIGHT))
+				e->cur = (k == K_LEFT) ? s0 : s1;
+			else if (k == K_LEFT && e->cur > 0)
+				e->cur--;
+			else if (k == K_RIGHT && e->cur < e->len)
+				e->cur++;
+			else if (k == K_HOME)
+				e->cur = 0;
+			else if (k == K_END)
+				e->cur = e->len;
+			else if (k == (K_CTRL | K_LEFT)) {
+				while (e->cur > 0 && !is_word((unsigned char)e->buf[e->cur - 1]))
+					e->cur--;
+				while (e->cur > 0 && is_word((unsigned char)e->buf[e->cur - 1]))
+					e->cur--;
+			} else if (k == (K_CTRL | K_RIGHT)) {
+				while (e->cur < e->len && is_word((unsigned char)e->buf[e->cur]))
+					e->cur++;
+				while (e->cur < e->len && !is_word((unsigned char)e->buf[e->cur]))
+					e->cur++;
+			}
+			if (!shift)
+				e->anchor = e->cur;
 		} else
 			return 0;
 		e->caret = 1;
 		w->timer_left = w->timer;
 		edit_fix_scroll(w, e);
 		invalidate(w);
-		if (a >= 32 || a == K_BS || a == K_DEL)
+		if (changed)
 			notify(w, N_CHANGE);
 		return 1;
 	}
@@ -320,6 +396,8 @@ static int edit_proc(Win *w, int msg, int a, int b)
 Win *ctl_edit(Win *p, int x, int y, int wd, int ht, const char *text, int id)
 {
 	Win *w = win_create(p, x, y, wd, ht, S_CHILD | S_TABSTOP | S_BORDER, 0, edit_proc, 0);
+
+	w->bg = C_BLACK;
 
 	w->id = id;
 	edit_set(w, text);
@@ -337,7 +415,7 @@ void edit_set(Win *w, const char *s)
 
 	strncpy(e->buf, s ? s : "", sizeof e->buf - 1);
 	e->buf[sizeof e->buf - 1] = 0;
-	e->len = e->cur = strlen(e->buf);
+	e->len = e->cur = e->anchor = strlen(e->buf);
 	e->scroll = 0;
 	edit_fix_scroll(w, e);
 	invalidate(w);
@@ -441,20 +519,16 @@ static int list_proc(Win *w, int msg, int a, int b)
 		return 1;
 	case M_PAINT:
 		win_client(w, &c);
-		fill(0, 0, c.r, c.b, C_WHITE);
+		fill(0, 0, c.r, c.b, C_BLACK);
 		for (i = l->top, y = 0; i < l->n && y < c.b; i++, y += ITEM_H) {
-			int x = 2, col = C_BLACK;
-			if (i == l->sel) {
-				fill(0, y, c.r, y + ITEM_H, col_hilite);
-				col = C_WHITE;
-			}
+			int x = 2;
+			if (i == l->sel)
+				fill(0, y, c.r, y + ITEM_H, has_focus(w) ? C_SELECT : C_LINE);
 			if (l->icons[i]) {
 				draw_icon(x, y + 1, l->icons[i], 8);
 				x += 11;
 			}
-			text(x, y + 1, l->items[i], col, UI_FONT);
-			if (i == l->sel && has_focus(w))
-				dotted_frame(0, y, c.r, y + ITEM_H);
+			text(x, y + 1, l->items[i], C_WHITE, UI_FONT);
 		}
 		return 1;
 	case M_LDOWN:
@@ -528,7 +602,7 @@ static int list_proc(Win *w, int msg, int a, int b)
 		list_update_scroll(w);
 		return 1;
 	case M_FOCUS:
-		list_inval_item(w, l->sel);	/* the dotted frame */
+		invalidate(w);		/* (the outline, and the selection's colour) */
 		return 1;
 	}
 	return def_proc(w, msg, a, b);
@@ -538,6 +612,7 @@ Win *ctl_list(Win *p, int x, int y, int wd, int ht, int id)
 {
 	Win *w = win_create(p, x, y, wd, ht, S_CHILD | S_TABSTOP | S_BORDER | S_VSCROLL,
 			    0, list_proc, 0);
+	w->bg = C_BLACK;
 	w->id = id;
 	return w;
 }
@@ -616,38 +691,27 @@ static int check_proc(Win *w, int msg, int a, int b)
 	case M_PAINT:
 		win_client(w, &c);
 		y = (c.b - 9) / 2;
-		if (RADIO(w)) {
-			/* a small circle */
-			hline(3, 6, y, C_BLACK);
-			hline(3, 6, y + 8, C_BLACK);
-			vline(0, y + 3, y + 6, C_BLACK);
-			vline(8, y + 3, y + 6, C_BLACK);
-			pixel(1, y + 2, C_BLACK); pixel(2, y + 1, C_BLACK);
-			pixel(6, y + 1, C_BLACK); pixel(7, y + 2, C_BLACK);
-			pixel(1, y + 6, C_BLACK); pixel(2, y + 7, C_BLACK);
-			pixel(6, y + 7, C_BLACK); pixel(7, y + 6, C_BLACK);
-			fill(2, y + 2, 7, y + 7, C_WHITE);
-			fill(3, y + 1, 6, y + 8, C_WHITE);
-			fill(1, y + 3, 8, y + 6, C_WHITE);
-			if (CHECKED(w)) {
-				fill(3, y + 3, 6, y + 6, C_BLACK);
-				hline(4, 5, y + 2, C_BLACK);
-				hline(4, 5, y + 6, C_BLACK);
-				vline(2, y + 4, y + 5, C_BLACK);
-				vline(6, y + 4, y + 5, C_BLACK);
-			}
-		} else {
-			frame(0, y, 9, y + 9, C_BLACK);
-			fill(1, y + 1, 8, y + 8, C_WHITE);
-			if (CHECKED(w)) {
-				line(1, y + 1, 7, y + 7, C_BLACK);
-				line(7, y + 1, 1, y + 7, C_BLACK);
+		{
+			int edge = (has_focus(w) || w->hover) ? C_ACCENT : C_GRAY;
+			if (RADIO(w)) {
+				disc(4, y + 4, 4, edge);
+				disc(4, y + 4, 3, C_BLACK);
+				if (CHECKED(w))
+					disc(4, y + 4, 2, C_ACCENT);
+			} else {
+				round_fill(0, y, 9, y + 9, CHECKED(w) ? C_ACCENT : C_BLACK);
+				round_frame(0, y, 9, y + 9, CHECKED(w) ? C_ACCENT : edge);
+				if (CHECKED(w)) {
+					/* a tick */
+					line(2, y + 4, 3, y + 6, C_BLACK);
+					line(4, y + 5, 7, y + 2, C_BLACK);
+					line(2, y + 5, 3, y + 7, C_BLACK);
+					line(4, y + 6, 7, y + 3, C_BLACK);
+				}
 			}
 		}
-		text_mn(12, (c.b - FONT_H) / 2, w->text, C_BLACK, UI_FONT);
-		if (has_focus(w))
-			dotted_frame(10, (c.b - FONT_H) / 2 - 1,
-				     14 + text_mn_w(w->text, UI_FONT), (c.b + FONT_H) / 2 + 1);
+		text_mn(13, (c.b - FONT_H) / 2, w->text,
+			(w->style & S_DISABLED) ? C_GRAY : C_WHITE, UI_FONT);
 		return 1;
 	case M_LDOWN:
 	case M_LDBL:
@@ -673,6 +737,7 @@ static int check_proc(Win *w, int msg, int a, int b)
 		}
 		return 0;
 	case M_FOCUS:
+	case M_HOVER:
 		invalidate(w);
 		return 1;
 	}
@@ -715,8 +780,8 @@ Win *dialog_create(Win *owner, int wd, int ht, const char *title, Proc proc, voi
 {
 	Win *d;
 
-	wd += 2 * 4;
-	ht += 2 * 4 + 11;
+	wd += 2;			/* the outline */
+	ht += 2 + 13;			/* and the title bar */
 	d = win_create(root, 0, 0, wd, ht,
 		       S_CAPTION | S_SYSMENU | S_DLGFRAME | S_DIALOG | S_HIDDEN,
 		       title, proc, data);
@@ -791,12 +856,12 @@ int msgbox(Win *owner, const char *title, const char *text, int flags)
 	if (icon)
 		ctl_icon(d, 10, 10, icon);
 	ctl_label(d, tx, 10 + (lines == 1 && icon ? 4 : 0), w - tx - 8, lines * LINE_H, text);
-	x = (w - (n * bw + (n - 1) * 8)) / 2;
+	x = w - 8 - (n * bw + (n - 1) * 6);	/* (on the right) */
 	for (i = 0; i < n; i++) {
 		Win *b = ctl_button(d, x, h - 22, bw, 14, labels[set[i]], ids[set[i]], i == 0);
 		if (!first)
 			first = b;
-		x += bw + 8;
+		x += bw + 6;
 	}
 	win_set_focus(first);
 	if ((flags & 0xF0) == MB_STOP || (flags & 0xF0) == MB_EXCLAIM)
@@ -1019,10 +1084,10 @@ int file_dialog(Win *owner, const char *title, char *path, int save)
 	} else if (!getcwd(f.dir, sizeof f.dir))
 		strcpy(f.dir, "/");
 	d = dialog_create(owner, 236, 132, title, filedlg_proc, &f);
-	ctl_label(d, 6, 4, 100, 10, "File &Name:");
+	ctl_label(d, 6, 4, 100, 10, "File name:");
 	f.name = ctl_edit(d, 6, 15, 100, 13, path[0] == '/' ? strrchr(path, '/') + 1 : path, ID_NAME);
 	f.files = ctl_list(d, 6, 31, 100, 96, ID_FILES);
-	ctl_label(d, 114, 4, 70, 10, "&Directories:");
+	ctl_label(d, 114, 4, 70, 10, "Folders:");
 	f.dirlabel = ctl_label(d, 114, 17, 70, 10, "");
 	f.dirs = ctl_list(d, 114, 31, 70, 96, ID_DIRS);
 	ctl_button(d, 190, 15, 42, 14, "OK", ID_OK, 1);

@@ -277,6 +277,31 @@ void fill(int l, int t, int r, int b, int c)
 		fill_screen(l, t, r, b, (u32)c * 0x11111111u);
 }
 
+/* row y from x0 to x1, in screen coordinates and already clipped: each
+ * long (8 pixels) gets cv, so a pattern lines up from screen x 0. It
+ * doesn't mark the tiles changed: the caller does, once (mark_dirty). */
+void fill_span(int x0, int x1, int y, u32 cv)
+{
+	int tx0 = x0 >> 3, tx1 = (x1 - 1) >> 3, n;
+	u32 m0 = lomask[x0 & 7], m1 = ~lomask[((x1 - 1) & 7) + 1];
+	u32 *p = fb + rowbase[y] + (tx0 << 3);
+
+	if (tx0 == tx1) {
+		m0 &= m1;
+		*p = (*p & ~m0) | (cv & m0);
+		return;
+	}
+	if (x0 & 7) {
+		*p = (*p & ~m0) | (cv & m0);
+		p += 8;
+		tx0++;
+	}
+	for (n = tx1 - tx0 + !(x1 & 7); n > 0; n--, p += 8)
+		*p = cv;
+	if (x1 & 7)
+		*p = (*p & ~m1) | (cv & m1);
+}
+
 void xor_fill(int l, int t, int r, int b)
 {
 	int y, x;
@@ -358,14 +383,48 @@ void line(int x0, int y0, int x1, int y1, int c)
 	}
 }
 
-void bevel(int l, int t, int r, int b, int up)
+/* a rectangle without its four corner pixels */
+void round_fill(int l, int t, int r, int b, int c)
 {
-	int hi = up ? C_WHITE : C_GRAY, lo = up ? C_GRAY : C_WHITE;
+	if (r - l < 3 || b - t < 3) {
+		fill(l, t, r, b, c);
+		return;
+	}
+	fill(l + 1, t, r - 1, t + 1, c);
+	fill(l, t + 1, r, b - 1, c);
+	fill(l + 1, b - 1, r - 1, b, c);
+}
 
-	hline(l, r - 1, t, hi);
-	vline(l, t + 1, b - 1, hi);
-	hline(l, r, b - 1, lo);
-	vline(r - 1, t, b - 1, lo);
+void round_frame(int l, int t, int r, int b, int c)
+{
+	hline(l + 1, r - 1, t, c);
+	hline(l + 1, r - 1, b - 1, c);
+	vline(l, t + 1, b - 1, c);
+	vline(r - 1, t + 1, b - 1, c);
+}
+
+/* a filled circle of radius r round the middle of pixel (cx, cy) */
+void disc(int cx, int cy, int r, int c)
+{
+	int dy, dx, rr = r * r + r;
+
+	for (dy = -r; dy <= r; dy++) {
+		for (dx = r; dx > 0 && dx * dx + dy * dy > rr; dx--)
+			;
+		hline(cx - dx, cx + dx + 1, cy + dy, c);
+	}
+}
+
+/* a v (or ^) 7 pixels wide, 4 high, its middle column at cx */
+void chevron(int cx, int cy, int up, int c)
+{
+	int i;
+
+	for (i = 0; i < 4; i++) {
+		int y = up ? cy + 3 - i : cy + i;
+		pixel(cx - 3 + i, y, c);
+		pixel(cx + 3 - i, y, c);
+	}
 }
 
 static void xspan(int l, int t, int r, int b)
@@ -395,18 +454,10 @@ void xor_frame(int l, int t, int r, int b, int thick)
 	xspan(r - thick, t + thick, r, b - thick);
 }
 
+/* the keyboard focus: a frame in the accent colour */
 void dotted_frame(int l, int t, int r, int b)
 {
-	int x, y;
-
-	for (x = l; x < r; x += 2) {
-		pixel(x, t, C_BLACK);
-		pixel(x + ((b - 1 - t) & 1), b - 1, C_BLACK);
-	}
-	for (y = t + 2; y < b - 1; y += 2) {
-		pixel(l, y, C_BLACK);
-		pixel(r - 1, y + ((r - 1 - l) & 1), C_BLACK);
-	}
+	round_frame(l, t, r, b, C_ACCENT);
 }
 
 /* ---------------- copying ---------------- */
@@ -507,6 +558,16 @@ static u32 *icon_mv(const unsigned char *img, int size)
 	icache[slot].img = img;
 	icache[slot].mv = mv;
 	return mv;
+}
+
+const unsigned char *mini_icon(const unsigned char *icon)
+{
+	const unsigned char *const *p;
+
+	for (p = mini_table; *p; p += 2)
+		if (*p == icon)
+			return p[1];
+	return 0;
 }
 
 static void draw_icon_slow(int x, int y, const unsigned char *img, int size)
@@ -745,11 +806,10 @@ int text_mn(int x, int y, const char *s, int c, int font)
 		buf[n++] = *s;
 	}
 	buf[n] = 0;
+	/* (the access key isn't underlined: like most desktops now, it
+	 * works without being shown) */
 	w = textn(x, y, buf, n, c, font);
-	if (ul >= 0) {
-		int ux = x + textn_w(buf, ul, font);
-		hline(ux, ux + char_w((unsigned char)buf[ul], font) - 1, y + FONT_H, c);
-	}
+	(void)ul;
 	return w - x;
 }
 
@@ -763,6 +823,23 @@ int text_mn_w(const char *s, int font)
 		w += char_w((unsigned char)*s, font);
 	}
 	return w;
+}
+
+/* as much of s as fits in w pixels, with "..." at the end if it was cut */
+int text_fit(int x, int y, const char *s, int w, int c, int font)
+{
+	int n = 0, tw = 0, dots = 3 * char_w('.', font), cw;
+
+	if (text_w(s, font) <= w)
+		return text(x, y, s, c, font);
+	for (; s[n]; n++) {
+		cw = char_w((unsigned char)s[n], font);
+		if (tw + cw + dots > w)
+			break;
+		tw += cw;
+	}
+	x = textn(x, y, s, n, c, font);
+	return text(x, y, "...", c, font);
 }
 
 int mnemonic(const char *s)

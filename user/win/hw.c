@@ -16,11 +16,6 @@
 static int con = -1;
 static struct termios saved;
 
-/* the 16 colours in Genesis format 0BGR */
-static const unsigned short palette[16] = {
-	0x000, 0x008, 0x080, 0x088, 0x800, 0x808, 0x880, 0xCCC,
-	0x888, 0x00E, 0x0E0, 0x0EE, 0xE00, 0xE0E, 0xEE0, 0xEEE,
-};
 /* pointer palette (palette 3): transparent, black, white */
 static const unsigned short pointer_palette[3] = { 0x000, 0x000, 0xEEE };
 
@@ -45,7 +40,7 @@ int hw_init(void)
 	t.c_cc[VTIME] = 0;
 	tcsetattr(con, TCSANOW, &t);
 
-	hw_palette(0, 16, palette);
+	hw_palette(0, 16, theme_palette);
 	hw_palette(48, 3, pointer_palette);
 	for (i = 0; i < PTR_COUNT; i++)
 		hw_pointer_define(i, pointer_hot[2 * i], pointer_hot[2 * i + 1],

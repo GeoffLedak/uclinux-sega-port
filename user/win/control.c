@@ -1,6 +1,6 @@
 /*
- * control.c -- Control Panel: colours, the mouse, the screen's margin,
- * the date and time
+ * control.c -- System Settings: the accent colour and wallpaper, the
+ * mouse, the screen's margin, the date and time; and the Read Me
  */
 #include <stdlib.h>
 #include <string.h>
@@ -10,129 +10,103 @@
 #include "win.h"
 
 /* ---------------------------------------------------------------- */
-/* Colour schemes                                                    */
+/* Appearance: the accent colour and the wallpaper                   */
 /* ---------------------------------------------------------------- */
 
-typedef struct {
-	const char *name;
-	unsigned char desktop, workspace, title, title_text, inactive,
-		inactive_text, border, menu, hilite, window;
-} Scheme;
+/*
+ * Choosing shows it straight away, so it can be tried (the accent is
+ * just two palette entries: nothing is redrawn); Cancel puts it back.
+ */
+#define ID_ACCENT	100		/* + 0 - 7 */
+#define ID_WALL		110		/* + 0 - 2 */
+#define SW		14		/* a colour swatch */
 
-static const Scheme schemes[] = {
-	{ "Default",      C_SILVER, C_WHITE,  C_NAVY,   C_WHITE, C_WHITE,  C_BLACK, C_SILVER, C_WHITE,  C_NAVY,   C_WHITE },
-	{ "Deep Water",   C_TEAL,   C_WHITE,  C_BLUE,   C_WHITE, C_SILVER, C_NAVY,  C_AQUA,   C_WHITE,  C_BLUE,   C_WHITE },
-	{ "Moss",         C_GREEN,  C_WHITE,  C_GREEN,  C_WHITE, C_SILVER, C_BLACK, C_SILVER, C_WHITE,  C_GREEN,  C_WHITE },
-	{ "Brick",        C_MAROON, C_SILVER, C_MAROON, C_WHITE, C_GRAY,   C_SILVER, C_SILVER, C_WHITE, C_MAROON, C_WHITE },
-	{ "Grape Soda",   C_PURPLE, C_WHITE,  C_PURPLE, C_WHITE, C_SILVER, C_BLACK, C_FUCHSIA, C_WHITE, C_PURPLE, C_WHITE },
-	{ "Sandstone",    C_OLIVE,  C_WHITE,  C_OLIVE,  C_WHITE, C_SILVER, C_BLACK, C_YELLOW, C_WHITE,  C_OLIVE,  C_WHITE },
-	{ "Slate",        C_GRAY,   C_SILVER, C_BLACK,  C_WHITE, C_GRAY,   C_SILVER, C_SILVER, C_SILVER, C_BLACK, C_WHITE },
-	{ "Night Shift",  C_BLACK,  C_GRAY,   C_TEAL,   C_WHITE, C_GRAY,   C_BLACK, C_GRAY,   C_SILVER, C_TEAL,   C_SILVER },
-	{ "Bold Contrast", C_BLACK, C_WHITE,  C_BLUE,   C_YELLOW, C_WHITE, C_BLACK, C_YELLOW, C_WHITE,  C_BLUE,   C_WHITE },
+typedef struct {
+	int old_accent, old_wall;
+} LookDlg;
+
+/* the others, in the nearest fixed colours */
+static const unsigned char swatch[ACCENTS] = {
+	C_BLUE, C_PURPLE, C_RED, C_RED, C_ORANGE, C_YELLOW, C_GREEN, C_TEAL,
 };
-static int scheme_now;
 
-static void walk_bg(Win *w, int from_ws, int to_ws, int from_win, int to_win)
+static int look_proc(Win *w, int msg, int a, int b)
 {
-	for (; w; w = w->next) {
-		if (w->bg == from_ws && w->menu && w->parent == root)
-			w->bg = to_ws;		/* frames whose client is a workspace */
-		else if (w->bg == from_win)
-			w->bg = to_win;
-		walk_bg(w->child, from_ws, to_ws, from_win, to_win);
-	}
-}
-
-static void apply_scheme(const Scheme *s)
-{
-	walk_bg(root->child, col_workspace, s->workspace, col_window, s->window);
-	col_desktop = s->desktop;
-	col_workspace = s->workspace;
-	col_title = s->title;
-	col_title_text = s->title_text;
-	col_inactive = s->inactive;
-	col_inactive_text = s->inactive_text;
-	col_border = s->border;
-	col_menu = s->menu;
-	col_hilite = s->hilite;
-	col_window = s->window;
-	invalidate(root);
-}
-
-#define ID_SCHEMES	100
-
-typedef struct {
-	Win *list;
-	int sel;
-} ColorDlg;
-
-/* a small picture of two windows in a scheme */
-static void preview(const Scheme *s, int x, int y)
-{
-	frame(x, y, x + 120, y + 70, C_BLACK);
-	fill(x + 1, y + 1, x + 119, y + 69, s->desktop);
-	/* the inactive window */
-	frame(x + 6, y + 5, x + 76, y + 40, C_BLACK);
-	fill(x + 7, y + 6, x + 75, y + 39, s->border);
-	fill(x + 9, y + 8, x + 73, y + 16, s->inactive);
-	text(x + 12, y + 8, "Inactive", s->inactive_text, F_BOLD);
-	fill(x + 9, y + 16, x + 73, y + 37, s->workspace);
-	/* the active window */
-	frame(x + 30, y + 22, x + 114, y + 65, C_BLACK);
-	fill(x + 31, y + 23, x + 113, y + 64, s->border);
-	fill(x + 33, y + 25, x + 111, y + 33, s->title);
-	text(x + 36, y + 25, "Active", s->title_text, F_BOLD);
-	fill(x + 33, y + 33, x + 111, y + 42, s->menu);
-	text(x + 35, y + 34, "File", C_BLACK, F_NORMAL);
-	fill(x + 55, y + 33, x + 78, y + 42, s->hilite);
-	text(x + 57, y + 34, "Edit", C_WHITE, F_NORMAL);
-	fill(x + 33, y + 42, x + 111, y + 62, s->window);
-	text(x + 36, y + 46, "Window text", C_BLACK, F_NORMAL);
-}
-
-static int color_proc(Win *w, int msg, int a, int b)
-{
-	ColorDlg *d = w->data;
+	LookDlg *d = w->data;
+	int i, x;
 
 	switch (msg) {
 	case M_PAINT:
-		text(8, 4, "Color Schemes:", C_BLACK, F_BOLD);
-		preview(&schemes[d->sel], 118, 16);
+		text(8, 4, "Accent Color:", C_WHITE, F_BOLD);
+		for (i = 0; i < ACCENTS; i++) {
+			x = 8 + i * (SW + 6);
+			/* each swatch in its own colours: drawn with the
+			 * accent entries only when it is the one chosen */
+			if (i == accent) {
+				disc(x + SW / 2, 22, SW / 2, C_WHITE);
+				disc(x + SW / 2, 22, SW / 2 - 2, C_ACCENT);
+			} else {
+				disc(x + SW / 2, 22, SW / 2 - 1, swatch[i]);
+				if (i == 2) {
+					/* pink: red and white mixed */
+					int px, py;
+					for (py = -4; py <= 4; py++)
+						for (px = -4; px <= 4; px++)
+							if (((px + py) & 1) && px * px + py * py < 26)
+								pixel(x + SW / 2 + px, 22 + py, C_WHITE);
+				}
+			}
+		}
+		text(8, 34, accent_names[accent], C_SILVER, F_NORMAL);
+		text(8, 50, "Wallpaper:", C_WHITE, F_BOLD);
 		return 1;
-	case M_COMMAND:
-		if (a == ID_SCHEMES && b == N_SELCHANGE) {
-			d->sel = list_sel(d->list);
-			invalidate_client(w, 118, 16, 240, 88);
+	case M_LDOWN:
+	case M_LDBL:
+		if (b >= 14 && b < 30 && a >= 8) {
+			i = (a - 8) / (SW + 6);
+			if (i < ACCENTS && (a - 8) % (SW + 6) < SW) {
+				set_accent(i);
+				invalidate_client(w, 0, 12, 200, 46);
+			}
+		}
+		return 1;
+	case M_KEY:
+		if (a == K_LEFT || a == K_RIGHT) {
+			set_accent((accent + (a == K_RIGHT ? 1 : ACCENTS - 1)) % ACCENTS);
+			invalidate_client(w, 0, 12, 200, 46);
 			return 1;
 		}
-		if (a == ID_SCHEMES && b == N_DBLCLK)
-			a = ID_OK;
-		if (a == ID_OK) {
-			scheme_now = d->sel;
-			apply_scheme(&schemes[d->sel]);
-			dialog_end(w, ID_OK);
+		break;
+	case M_COMMAND:
+		if (a >= ID_WALL && a < ID_WALL + WALLPAPERS) {
+			set_wallpaper(a - ID_WALL);
 			return 1;
+		}
+		if (a == ID_CANCEL) {
+			set_accent(d->old_accent);
+			if (wallpaper != d->old_wall)
+				set_wallpaper(d->old_wall);
 		}
 		break;
 	}
 	return def_proc(w, msg, a, b);
 }
 
-static void color_dialog(Win *owner)
+static void look_dialog(Win *owner)
 {
-	ColorDlg d;
+	LookDlg d;
 	Win *dlg;
 	int i;
 
-	d.sel = scheme_now;
-	dlg = dialog_create(owner, 246, 110, "Color", color_proc, &d);
-	d.list = ctl_list(dlg, 8, 16, 102, 72, ID_SCHEMES);
-	for (i = 0; i < COUNT(schemes); i++)
-		list_add(d.list, schemes[i].name, 0);
-	list_set_sel(d.list, d.sel);
-	ctl_button(dlg, 118, 92, 44, 14, "OK", ID_OK, 1);
-	ctl_button(dlg, 170, 92, 44, 14, "Cancel", ID_CANCEL, 0);
-	win_set_focus(d.list);
+	d.old_accent = accent;
+	d.old_wall = wallpaper;
+	dlg = dialog_create(owner, 168, 118, "Appearance", look_proc, &d);
+	for (i = 0; i < WALLPAPERS; i++)
+		ctl_check(dlg, 12, 62 + i * 12, 120, 11, wallpaper_names[i], ID_WALL + i, 1);
+	check_set(ctl_find(dlg, ID_WALL + wallpaper), 1);
+	ctl_button(dlg, 64, 100, 46, 14, "OK", ID_OK, 1);
+	ctl_button(dlg, 116, 100, 46, 14, "Cancel", ID_CANCEL, 0);
+	win_set_focus(ctl_find(dlg, ID_WALL + wallpaper));
 	dialog_run(dlg);
 }
 
@@ -184,15 +158,15 @@ static int mouse_proc(Win *w, int msg, int a, int b)
 
 	switch (msg) {
 	case M_PAINT:
-		text(8, 4, "Pointer Speed:", C_BLACK, F_BOLD);
-		text(8, 18, "Slow", C_BLACK, F_NORMAL);
-		text(166, 18, "Fast", C_BLACK, F_NORMAL);
-		text(8, 36, "Double Click Speed:", C_BLACK, F_BOLD);
-		frame(130, 48, 176, 78, C_BLACK);
-		fill(131, 49, 175, 77, d->lit ? C_NAVY : C_WHITE);
-		text(140, 58, "TEST", d->lit ? C_WHITE : C_BLACK, F_BOLD);
-		text(8, 106, "(C, or the middle button of a", C_GRAY, F_NORMAL);
-		text(8, 115, "mouse, double clicks too.)", C_GRAY, F_NORMAL);
+		text(8, 4, "Pointer Speed:", C_WHITE, F_BOLD);
+		text(8, 18, "Slow", C_SILVER, F_NORMAL);
+		text(166, 18, "Fast", C_SILVER, F_NORMAL);
+		text(8, 36, "Double Click Speed:", C_WHITE, F_BOLD);
+		round_fill(130, 48, 176, 78, d->lit ? C_ACCENT : C_BLACK);
+		round_frame(130, 48, 176, 78, d->lit ? C_ACCENT : C_GRAY);
+		text(140, 58, "TEST", d->lit ? C_BLACK : C_WHITE, F_BOLD);
+		text(8, 106, "(C, or the middle button of a", C_SILVER, F_NORMAL);
+		text(8, 115, "mouse, double clicks too.)", C_SILVER, F_NORMAL);
 		return 1;
 	case M_LDBL:
 		/* double clicking the test box, at the speed being chosen */
@@ -245,8 +219,8 @@ static void mouse_dialog(Win *owner)
 	check_set(ctl_find(dlg, ID_SLOW + best), 1);
 	ctl_check(dlg, 8, 88, 180, 11, "S&wap left and right buttons", ID_SWAP, 0);
 	check_set(ctl_find(dlg, ID_SWAP), swap_buttons);
-	ctl_button(dlg, 46, 128, 44, 14, "OK", ID_OK, 1);
-	ctl_button(dlg, 104, 128, 44, 14, "Cancel", ID_CANCEL, 0);
+	ctl_button(dlg, 92, 128, 46, 14, "OK", ID_OK, 1);
+	ctl_button(dlg, 144, 128, 46, 14, "Cancel", ID_CANCEL, 0);
 	win_set_focus(ctl_find(dlg, ID_SLOW + best));
 	dialog_run(dlg);
 }
@@ -276,10 +250,10 @@ static int display_proc(Win *w, int msg, int a, int b)
 
 	switch (msg) {
 	case M_PAINT:
-		text(8, 4, "Screen Margin:", C_BLACK, F_BOLD);
-		text(8, 80, "A black border round the screen,", C_GRAY, F_NORMAL);
-		text(8, 89, "for TVs that hide its edges.", C_GRAY, F_NORMAL);
-		text(8, 98, "16 suits most CRT TVs.", C_GRAY, F_NORMAL);
+		text(8, 4, "Screen Margin:", C_WHITE, F_BOLD);
+		text(8, 80, "A black border round the screen,", C_SILVER, F_NORMAL);
+		text(8, 89, "for TVs that hide its edges.", C_SILVER, F_NORMAL);
+		text(8, 98, "16 suits most CRT TVs.", C_SILVER, F_NORMAL);
 		return 1;
 	case M_COMMAND:
 		if (a >= ID_MARGIN && a < ID_MARGIN + 5) {
@@ -303,8 +277,8 @@ static void display_dialog(Win *owner)
 		ctl_check(dlg, 12, 16 + i * 12, 150, 11, margin_names[i], ID_MARGIN + i, 1);
 	i = ID_MARGIN + (old >> 3);
 	check_set(ctl_find(dlg, i), 1);
-	ctl_button(dlg, 36, 112, 44, 14, "OK", ID_OK, 1);
-	ctl_button(dlg, 96, 112, 44, 14, "Cancel", ID_CANCEL, 0);
+	ctl_button(dlg, 72, 112, 46, 14, "OK", ID_OK, 1);
+	ctl_button(dlg, 124, 112, 46, 14, "Cancel", ID_CANCEL, 0);
 	win_set_focus(ctl_find(dlg, i));
 	dialog_run(dlg);
 }
@@ -325,8 +299,8 @@ static int date_proc(Win *w, int msg, int a, int b)
 
 	switch (msg) {
 	case M_PAINT:
-		text(8, 6, "Date (month/day/year):", C_BLACK, F_BOLD);
-		text(8, 34, "Time (24 hour):", C_BLACK, F_BOLD);
+		text(8, 6, "Date (month/day/year):", C_WHITE, F_BOLD);
+		text(8, 34, "Time (24 hour):", C_WHITE, F_BOLD);
 		return 1;
 	case M_COMMAND:
 		if (a != ID_OK)
@@ -381,14 +355,14 @@ static void date_dialog(Win *owner)
 	e = ctl_edit(dlg, 8, 16, 100, 13, buf, ID_DATE);
 	sprintf(buf, "%d:%02d:%02d", tm->tm_hour, tm->tm_min, tm->tm_sec);
 	ctl_edit(dlg, 8, 44, 100, 13, buf, ID_TIME);
-	ctl_button(dlg, 22, 64, 44, 14, "OK", ID_OK, 1);
-	ctl_button(dlg, 74, 64, 44, 14, "Cancel", ID_CANCEL, 0);
+	ctl_button(dlg, 46, 64, 46, 14, "OK", ID_OK, 1);
+	ctl_button(dlg, 98, 64, 46, 14, "Cancel", ID_CANCEL, 0);
 	win_set_focus(e);
 	dialog_run(dlg);
 }
 
 /* ---------------------------------------------------------------- */
-/* The Control Panel window                                          */
+/* The System Settings window                                         */
 /* ---------------------------------------------------------------- */
 
 #define CELL_W	52
@@ -402,7 +376,7 @@ typedef struct {
 } Applet;
 
 static const Applet applets[] = {
-	{ "Color", icon_cp_color, color_dialog, "Changes the screen colors" },
+	{ "Appearance", icon_cp_color, look_dialog, "The accent color and the wallpaper" },
 	{ "Mouse", icon_cp_mouse, mouse_dialog, "Pointer and double click speed" },
 	{ "Display", icon_cp_display, display_dialog, "A border for TVs that hide the edges" },
 	{ "Date/Time", icon_cp_date, date_dialog, "Sets the date and time" },
@@ -415,15 +389,15 @@ typedef struct {
 enum { CM_EXIT = 1, CM_ABOUT, CM_APPLET = 10 };
 
 static MenuItem settings_items[] = {
-	{ "&Color...", CM_APPLET + 0, 0 },
+	{ "&Appearance...", CM_APPLET + 0, 0 },
 	{ "&Mouse...", CM_APPLET + 1, 0 },
 	{ "D&isplay...", CM_APPLET + 2, 0 },
 	{ "&Date/Time...", CM_APPLET + 3, 0 },
 	{ 0, 0, 0 },
-	{ "E&xit", CM_EXIT, 0 },
+	{ "&Quit\tCtrl+Q", CM_EXIT, 0 },
 };
 static MenuItem help_items[] = {
-	{ "&About Control Panel...", CM_ABOUT, 0 },
+	{ "&About System Settings...", CM_ABOUT, 0 },
 };
 static Menu cp_menus[] = {
 	{ "&Settings", settings_items, COUNT(settings_items) },
@@ -441,16 +415,15 @@ static int panel_proc(Win *w, int msg, int a, int b)
 	case M_PAINT:
 		win_client(w, &c);
 		for (i = 0; i < COUNT(applets); i++)
-			draw_icon_label(i * CELL_W, 3, CELL_W, applets[i].icon, applets[i].title,
-					i == p->sel && active == w, C_BLACK);
-		hline(0, c.r, c.b - 11, C_BLACK);
-		fill(0, c.b - 10, c.r, c.b, C_SILVER);
-		text(3, c.b - 9, applets[p->sel].help, C_BLACK, F_NORMAL);
+			draw_icon_label(5 + i * CELL_W, 4, CELL_W, applets[i].icon, applets[i].title,
+					i == p->sel, 0);
+		hline(0, c.r, c.b - 11, C_LINE);
+		text(3, c.b - 9, applets[p->sel].help, C_SILVER, F_NORMAL);
 		return 1;
 	case M_LDOWN:
 	case M_LDBL:
-		i = a / CELL_W;
-		if (b < 3 || b >= 3 + CELL_H || i >= COUNT(applets))
+		i = (a - 5) / CELL_W;
+		if (a < 5 || b < 3 || b >= 3 + CELL_H || i >= COUNT(applets))
 			return 1;
 		p->sel = i;
 		invalidate(w);
@@ -463,6 +436,7 @@ static int panel_proc(Win *w, int msg, int a, int b)
 		if (a == K_LEFT && p->sel > 0) p->sel--;
 		else if (a == K_RIGHT && p->sel < COUNT(applets) - 1) p->sel++;
 		else if (a == K_ENTER) applets[p->sel].open(w);
+		else if (a == CTRL('q')) send(w, M_CLOSE, 0, 0);
 		else return 0;
 		invalidate(w);
 		return 1;
@@ -479,7 +453,7 @@ static int panel_proc(Win *w, int msg, int a, int b)
 			return 1;
 		}
 		if (a == CM_ABOUT) {
-			msgbox(w, "About Control Panel", "Control Panel\n\nSettings last until you\nleave win.",
+			msgbox(w, "About System Settings", "System Settings\n\nSettings last until you\nleave the desktop.",
 			       MB_OK | MB_INFO);
 			return 1;
 		}
@@ -506,8 +480,8 @@ void app_control(void)
 	p = calloc(1, sizeof *p);
 	if (!p)
 		return;
-	w = win_create(root, 40, 50, COUNT(applets) * CELL_W + 10, CELL_H + 46,
-		       S_CAPTION | S_SYSMENU | S_MINBOX | S_BORDER, "Control Panel", panel_proc, p);
+	w = win_create(root, 40, 40, COUNT(applets) * CELL_W + 12, CELL_H + 44,
+		       S_CAPTION | S_SYSMENU | S_MINBOX | S_BORDER, "System Settings", panel_proc, p);
 	w->menu = &cp_bar;
 	w->icon = icon_control;
 }
@@ -517,41 +491,72 @@ void app_control(void)
 /* ---------------------------------------------------------------- */
 
 static const char readme[] =
-	"WIN: A GRAPHICAL SHELL FOR SEGA LINUX\n"
-	"=====================================\n"
+	"THE DESKTOP FOR SEGA LINUX\n"
+	"==========================\n"
+	"\n"
+	"Type startx at the shell prompt to start\n"
+	"it. Leave (in the launcher) goes back.\n"
+	"\n"
+	"THE PANEL (along the bottom)\n"
+	"  The first button opens the Application\n"
+	"  Launcher: pick a program, or type to\n"
+	"  search for one. Then System Settings,\n"
+	"  Text Editor and File Manager, and a\n"
+	"  button for each open window: click it\n"
+	"  to bring the window to the front, again\n"
+	"  to minimize it. Right click: its menu.\n"
+	"\n"
+	"WINDOWS\n"
+	"  Drag the title bar to move a window.\n"
+	"  Drag it to the top of the screen to\n"
+	"  maximize it, to the left or right edge\n"
+	"  for half the screen. Drag an edge or a\n"
+	"  corner to size it. The buttons on the\n"
+	"  right: minimize, maximize and close.\n"
+	"  The icon on the left (or a right click\n"
+	"  on the title bar) opens the window menu.\n"
 	"\n"
 	"THE CONTROLLER (port 1)\n"
 	"  D-pad   move the pointer (hold to speed up)\n"
 	"  A       left click (hold it to drag)\n"
 	"  B       right click\n"
 	"  C       double click\n"
-	"  Start   the Task List (so does double\n"
-	"          clicking the desktop)\n"
+	"  Start   the Application Launcher\n"
 	"A Mega Mouse works in port 1 too: its\n"
-	"middle button double clicks, and Start\n"
-	"is the Task List. Control Panel, Mouse\n"
-	"sets the pointer speed.\n"
-	"\n"
-	"THE SCREEN\n"
-	"  It has a black border, so a TV doesn't\n"
-	"  hide its edges. Control Panel, Display\n"
-	"  makes the border bigger or smaller.\n"
+	"middle button double clicks. System\n"
+	"Settings, Mouse sets the pointer speed.\n"
 	"\n"
 	"THE KEYBOARD (port 2)\n"
-	"  Alt+Tab     switch to the next window\n"
+	"  Ctrl+Esc, Alt+F1  the launcher\n"
+	"  Alt+F2      run a command\n"
+	"  Alt+Tab     switch windows\n"
 	"  Alt+F4      close the window\n"
-	"  Alt+Space   the window's Control menu\n"
+	"  Alt+F3      the window menu\n"
 	"  Alt+letter  open a menu (F10: the first)\n"
-	"  Ctrl+F4     close a group or document\n"
-	"  Tab, Enter and Esc work in dialog boxes.\n"
+	"  Tab, Enter and Esc work in dialogs.\n"
+	"\n"
+	"TEXT EDITOR\n"
+	"  Ctrl+N new, Ctrl+O open, Ctrl+S save,\n"
+	"  Ctrl+Shift+S save as, Ctrl+W close.\n"
+	"  Ctrl+Z undo, Ctrl+Y redo, Ctrl+X/C/V\n"
+	"  cut, copy and paste, Ctrl+A select all.\n"
+	"  Ctrl+F find, F3 find again, Ctrl+R\n"
+	"  replace, Ctrl+L go to a line.\n"
+	"  Shift with the arrows selects; Ctrl\n"
+	"  with them moves by words.\n"
 	"\n"
 	"PROGRAMS\n"
 	"  File Manager  look through the files.\n"
 	"                Double click music (.vgm,\n"
 	"                .vgz) to play it.\n"
-	"  Notepad       write text files.\n"
+	"  Text Editor   write text files.\n"
 	"  Paint         draw 16 color pictures.\n"
 	"  Calculator, Clock, Puzzle and Mines.\n"
+	"\n"
+	"THE SCREEN\n"
+	"  It has a black border, so a TV doesn't\n"
+	"  hide its edges. System Settings,\n"
+	"  Display makes it bigger or smaller.\n"
 	"\n"
 	"FILES\n"
 	"  Most of the disk is in ROM and cannot be\n"
@@ -562,11 +567,7 @@ static const char readme[] =
 	"THE CLOCK\n"
 	"  The Genesis has no battery clock, so it\n"
 	"  starts at 1970 each time. Set it in\n"
-	"  Control Panel, Date/Time.\n"
-	"\n"
-	"LEAVING\n"
-	"  File, Exit in Program Manager goes back\n"
-	"  to the shell prompt.\n";
+	"  System Settings, Date/Time.\n";
 
 void app_readme(void)
 {

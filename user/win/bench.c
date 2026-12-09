@@ -154,6 +154,17 @@ static void op_area(void)
 	hw_flush();
 }
 
+/* a part of the desktop with no window on it */
+static void op_wallpaper(void)
+{
+	Rect r;
+
+	set_rect(&r, SCR_W - 64, 30, SCR_W, 110);
+	invalidate_screen(&r);
+	repaint_now();
+	hw_flush();
+}
+
 static void op_copy(void)
 {
 	bench_flip = !bench_flip;
@@ -179,9 +190,10 @@ static void result(const char *name, long us)
 
 void bench(void)
 {
+	app_home();
 	repaint_now();
 	hw_flush();
-	bench_win = active;			/* Program Manager */
+	bench_win = active;			/* File Manager */
 
 	result("cpu (ideal 23.5)", time_op(op_cpu));
 	result("full screen draw", time_op(op_render));
@@ -200,8 +212,9 @@ void bench(void)
 	result("  (redrawing it)", time_op(op_move));
 	wm_copy = 1;
 	result("redraw 100x80", time_op(op_area));
+	result("redraw wallpaper", time_op(op_wallpaper));
 	app_readme();
-	bench_win = active;
+	bench_win = active->focus;		/* its text */
 	repaint_now();
 	hw_flush();
 	result("scroll Notepad line", time_op(op_scroll));
@@ -216,7 +229,7 @@ void bench(void)
 	result("Notepad caret blink", time_op(op_blink));
 }
 
-/* "win -c": draw some fixed scenes and print a checksum of the screen
+/* "startx -c": draw some fixed scenes and print a checksum of the screen
  * after each, to compare the Genesis (assembly) with the PC (C) */
 static u32 fb_sum(void)
 {
@@ -244,13 +257,16 @@ static void check_step(const char *name)
 void check(void)
 {
 	Rect r;
-	Win *pm = active, *w;
+	Win *pm, *w;
 	const char *s;
 
 	check_step("start");
+	app_home();
+	pm = active;
+	check_step("home");
 	app_readme();
 	check_step("readme");
-	send(active, M_VSCROLL, SB_PAGEDOWN, 0);
+	send(active->focus, M_VSCROLL, SB_PAGEDOWN, 0);
 	check_step("scroll");
 	app_control();
 	check_step("control");
@@ -288,7 +304,7 @@ void check(void)
 
 	/* Notepad redraws only the rows that change */
 	app_readme();
-	w = active;
+	w = active->focus;			/* the text */
 	check_step("np readme");
 	send(w, M_VSCROLL, SB_LINEDOWN, 0);
 	send(w, M_VSCROLL, SB_LINEDOWN, 0);
@@ -308,7 +324,7 @@ void check(void)
 	send(w, M_HSCROLL, SB_LINEDOWN, 0);
 	check_step("np right");
 	app_notepad(0);
-	w = active;
+	w = active->focus;
 	for (s = "Hello\tthere\nsecond line\nthird"; *s; s++)
 		send(w, M_KEY, *s == '\n' ? K_ENTER : *s == '\t' ? K_TAB : *s, 0);
 	check_step("np typed");

@@ -245,13 +245,9 @@ static int step(void)
 
 int hw_init(void)
 {
-	static const unsigned short palette[16] = {
-		0x000, 0x008, 0x080, 0x088, 0x800, 0x808, 0x880, 0xCCC,
-		0x888, 0x00E, 0x0E0, 0x0EE, 0xE00, 0xE0E, 0xEE0, 0xEEE,
-	};
 	int i;
 
-	memcpy(pal, palette, sizeof palette);
+	memcpy(pal, theme_palette, sizeof theme_palette);
 	pal[49] = 0x000;
 	pal[50] = 0xEEE;
 	for (i = 0; i < PTR_COUNT; i++)

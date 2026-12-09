@@ -219,7 +219,7 @@ static int load_bmp(Paint *p, const char *path)
 		return -1;
 	}
 	lseek(fd, rd32(h + 10), SEEK_SET);
-	memset(p->pix, 15, CW * CH);
+	memset(p->pix, C_WHITE, CW * CH);
 	for (y = 0; y < ht; y++) {
 		int py = bottom_up ? ht - 1 - y : y;
 		if (read(fd, row, stride) != stride)
@@ -326,13 +326,15 @@ static int paint_proc(Win *w, int msg, int a, int b)
 		for (i = 0; i < NTOOLS; i++) {
 			x = 2 + (i % 2) * 11;
 			y = CY + (i / 2) * 11;
-			frame(x, y, x + 11, y + 11, C_BLACK);
-			fill(x + 1, y + 1, x + 10, y + 10, i == p->tool ? C_WHITE : C_SILVER);
-			bevel(x + 1, y + 1, x + 10, y + 10, i != p->tool);
-			draw_icon(x + 2 + (i == p->tool), y + 2 + (i == p->tool), tool_icons[i], 8);
+			fill(x, y, x + 11, y + 11, C_BG);
+			if (i == p->tool) {
+				round_fill(x, y, x + 11, y + 11, C_SELECT);
+				round_frame(x, y, x + 11, y + 11, C_ACCENT);
+			}
+			draw_icon(x + 2, y + 2, tool_icons[i], 8);
 		}
 		/* the picture */
-		frame(CX - 1, CY - 1, CX + CW + 1, CY + CH + 1, C_BLACK);
+		frame(CX - 1, CY - 1, CX + CW + 1, CY + CH + 1, C_LINE);
 		paint_canvas(p);
 		/* colours: current foreground on background, then the palette */
 		frame(2, PAL_Y, 22, PAL_Y + 16, C_BLACK);
@@ -345,7 +347,7 @@ static int paint_proc(Win *w, int msg, int a, int b)
 			frame(x, y, x + 11, y + 8, C_BLACK);
 			fill(x + 1, y + 1, x + 10, y + 7, i);
 		}
-		text(CX + 92, PAL_Y + 4, "A: colour  B: back", C_BLACK, F_NORMAL);
+		text(CX + 92, PAL_Y + 4, "A: colour  B: back", C_SILVER, F_NORMAL);
 		return 1;
 	case M_CURSOR:
 		return (a >= CX && a < CX + CW && b >= CY && b < CY + CH) ? PTR_CROSS : PTR_ARROW;
@@ -446,7 +448,7 @@ static int paint_proc(Win *w, int msg, int a, int b)
 		switch (a) {
 		case CM_NEW:
 			if (ask_save(w, p)) {
-				memset(p->pix, 15, CW * CH);
+				memset(p->pix, C_WHITE, CW * CH);
 				p->path[0] = 0;
 				p->modified = 0;
 				set_title(w, p);
@@ -504,12 +506,11 @@ void app_paint(void)
 		msgbox(active, "Paint", "Not enough memory.", MB_OK | MB_STOP);
 		return;
 	}
-	memset(p->pix, 15, CW * CH);
+	memset(p->pix, C_WHITE, CW * CH);
 	p->fg = C_BLACK;
 	p->bg = C_WHITE;
 	w = win_create(root, 40, 20, CX + CW + 4 + 2, PAL_Y + 18 + 2 + 22, S_CAPTION | S_SYSMENU |
 		       S_MINBOX | S_BORDER, "Paint - (Untitled)", paint_proc, p);
 	w->menu = &paint_bar;
 	w->icon = icon_paint;
-	w->bg = C_SILVER;
 }

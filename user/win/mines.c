@@ -68,7 +68,7 @@ static MenuBar mn_bar = { mn_menus, COUNT(mn_menus) };
 
 /* the colours of the numbers 1 - 8 */
 static const unsigned char num_col[9] = {
-	0, C_BLUE, C_GREEN, C_RED, C_PURPLE, C_MAROON, C_TEAL, C_BLACK, C_GRAY
+	0, C_BLUE, C_GREEN, C_RED, C_PURPLE, C_ORANGE, C_TEAL, C_WHITE, C_SILVER
 };
 
 /* the squares round i; returns how many */
@@ -246,8 +246,12 @@ static void draw_sq(Mines *m, int i)
 	if (m->over && !m->won && (s & MINE) && !(s & FLAG))
 		s |= OPEN;
 	if (!(s & OPEN)) {
-		fill(x, y, x + CELL, y + CELL, C_SILVER);
-		bevel(x, y, x + CELL, y + CELL, 1);
+		/* raised: a lighter top left edge */
+		fill(x, y, x + CELL, y + CELL, C_GRAY);
+		hline(x, x + CELL - 1, y, C_SILVER);
+		vline(x, y, y + CELL - 1, C_SILVER);
+		hline(x, x + CELL, y + CELL - 1, C_LINE);
+		vline(x + CELL - 1, y, y + CELL, C_LINE);
 		if (s & FLAG) {
 			draw_icon(x + 2, y + 2, small_flag, 8);
 			if (m->over && !(s & MINE)) {	/* a wrong flag */
@@ -256,9 +260,9 @@ static void draw_sq(Mines *m, int i)
 			}
 		}
 	} else {
-		fill(x, y, x + CELL, y + CELL, (s & BOOM) ? C_RED : C_WHITE);
-		hline(x, x + CELL, y + CELL - 1, C_SILVER);
-		vline(x + CELL - 1, y, y + CELL, C_SILVER);
+		fill(x, y, x + CELL, y + CELL, (s & BOOM) ? C_RED : C_LINE);
+		hline(x, x + CELL, y + CELL - 1, C_BG);
+		vline(x + CELL - 1, y, y + CELL, C_BG);
 		if (s & MINE)
 			draw_icon(x + 2, y + 2, small_mine, 8);
 		else if (s & NUM) {
@@ -283,9 +287,9 @@ static void draw_status(Win *w, Mines *m)
 		strcpy(buf, m->won ? "Cleared!" : "Boom!");
 	else
 		sprintf(buf, "Mines: %d", m->mines - m->flags);
-	text(BX, y, buf, (m->over && !m->won) ? C_RED : C_BLACK, F_BOLD);
+	text(BX, y, buf, (m->over && !m->won) ? C_RED : C_WHITE, F_BOLD);
 	sprintf(buf, "Time: %d", m->secs > 999 ? 999 : m->secs);
-	text(c.r - BX - text_w(buf, F_BOLD), y, buf, C_BLACK, F_BOLD);
+	text(c.r - BX - text_w(buf, F_BOLD), y, buf, C_WHITE, F_BOLD);
 }
 
 /* the window's outer size for level lv */
@@ -301,21 +305,25 @@ static void outer_size(Win *w, int lv, int *ow, int *oh)
 static int fits(Win *w, int lv)
 {
 	int ow, oh;
+	Rect wa;
 
+	work_area(&wa);
 	outer_size(w, lv, &ow, &oh);
-	return ow <= SCR_W && oh <= SCR_H;
+	return ow <= wa.r && oh <= wa.b;
 }
 
 /* size the window for the board, keeping it on the screen */
 static void fit_window(Win *w, Mines *m)
 {
 	int ow, oh, x = w->r.l, y = w->r.t;
+	Rect wa;
 
+	work_area(&wa);
 	outer_size(w, m->level, &ow, &oh);
-	if (x + ow > SCR_W)
-		x = SCR_W - ow;
-	if (y + oh > SCR_H)
-		y = SCR_H - oh;
+	if (x + ow > wa.r)
+		x = wa.r - ow;
+	if (y + oh > wa.b)
+		y = wa.b - oh;
 	if (x < 0)
 		x = 0;
 	if (y < 0)
@@ -331,7 +339,7 @@ static int mines_proc(Win *w, int msg, int a, int b)
 	switch (msg) {
 	case M_PAINT:
 		n = m->cols * m->rows;
-		bevel(BX - 1, BY - 1, BX + m->cols * CELL + 1, BY + m->rows * CELL + 1, 0);
+		frame(BX - 1, BY - 1, BX + m->cols * CELL + 1, BY + m->rows * CELL + 1, C_BLACK);
 		for (i = 0; i < n; i++)
 			draw_sq(m, i);
 		draw_status(w, m);
@@ -458,7 +466,6 @@ void app_mines(void)
 		       "Mines", mines_proc, m);
 	w->menu = &mn_bar;
 	w->icon = icon_mines;
-	w->bg = C_SILVER;
 	fit_window(w, m);
 	set_timer(w, 30);
 }

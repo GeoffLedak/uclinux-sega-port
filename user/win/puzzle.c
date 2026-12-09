@@ -103,20 +103,19 @@ static int puzzle_proc(Win *w, int msg, int a, int b)
 			x = 4 + (i % N) * TILE;
 			y = 4 + (i / N) * TILE;
 			if (!p->t[i]) {
-				fill(x, y, x + TILE, y + TILE, C_GRAY);
+				fill(x, y, x + TILE, y + TILE, C_BLACK);
 				continue;
 			}
-			frame(x, y, x + TILE, y + TILE, C_BLACK);
-			fill(x + 1, y + 1, x + TILE - 1, y + TILE - 1, C_SILVER);
-			bevel(x + 1, y + 1, x + TILE - 1, y + TILE - 1, 1);
-			bevel(x + 2, y + 2, x + TILE - 2, y + TILE - 2, 1);
+			fill(x, y, x + TILE, y + TILE, C_BLACK);
+			round_fill(x + 1, y + 1, x + TILE - 1, y + TILE - 1, p->solved ? C_SELECT : C_LINE);
+			round_frame(x + 1, y + 1, x + TILE - 1, y + TILE - 1, p->solved ? C_ACCENT : C_GRAY);
 			sprintf(buf, "%d", p->t[i]);
 			text(x + (TILE - text_w(buf, F_BOLD)) / 2, y + (TILE - FONT_H) / 2,
-			     buf, p->solved ? C_GREEN : C_NAVY, F_BOLD);
+			     buf, C_WHITE, F_BOLD);
 		}
-		frame(3, 3, 5 + N * TILE, 5 + N * TILE, C_BLACK);
+		frame(3, 3, 5 + N * TILE, 5 + N * TILE, C_LINE);
 		sprintf(buf, "Moves: %d", p->moves);
-		text(4, 10 + N * TILE, buf, C_BLACK, F_BOLD);
+		text(4, 10 + N * TILE, buf, C_WHITE, F_NORMAL);
 		return 1;
 	case M_LDOWN:
 	case M_LDBL:
@@ -187,5 +186,4 @@ void app_puzzle(void)
 		       S_CAPTION | S_SYSMENU | S_MINBOX | S_BORDER, "Puzzle", puzzle_proc, p);
 	w->menu = &pz_bar;
 	w->icon = icon_puzzle;
-	w->bg = C_SILVER;
 }
