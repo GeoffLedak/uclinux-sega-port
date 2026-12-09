@@ -202,6 +202,9 @@ struct FileMgr {
 	int cur, anchor, hover, drop;	/* items, -1 = none */
 	int kbd;			/* the keyboard was used: show the focus */
 	int scroll;			/* pixels down, or across in the list view */
+	int hscroll;			/* details: pixels across */
+	int colw[4];			/* details: name (0: fill the view), size, date, type */
+	int resizing, rs_x0, rs_w0;	/* a column being made wider, from where */
 	int namew;			/* small icons, list: the column width */
 	int files, dirs, rdonly;
 	long bytes, freeb;
@@ -226,6 +229,8 @@ static FileMgr *fms;
 /* what new windows start with: what was chosen last */
 static int def_mode = V_ICONS, def_sort = SORT_NAME, def_rev, def_dirs_first = 1,
 	   def_hidden, def_places = 1;
+static int def_colw[4] = { 0, 48, 46, 56 };
+static const char *const col_names[4] = { "Name", "Size", "Date", "Type" };
 
 #define TB_H	16		/* toolbar */
 #define ST_H	11		/* status bar */
@@ -251,7 +256,7 @@ enum {
 };
 
 static const struct { const char *name, *path; } place[] = {
-	{ "Root", "/" },
+	{ "/", "/" },
 	{ "Temp", "/tmp" },
 	{ "Var", "/var" },
 	{ "Programs", "/bin" },
@@ -310,7 +315,7 @@ static MenuItem go_items[] = {
 	{ "&Up\tAlt+Up", CM_UP, 0 },
 	{ "Edit &Location\tCtrl+L", CM_LOCATION, 0 },
 	{ 0, 0, 0 },
-	{ "&Root", CM_GO + 0, 0 },
+	{ "&/", CM_GO + 0, 0 },
 	{ "&Temp", CM_GO + 1, 0 },
 	{ "&Var", CM_GO + 2, 0 },
 	{ "&Programs", CM_GO + 3, 0 },
@@ -616,6 +621,47 @@ static void free_name(const char *dir, const char *name, int copy, char *out)
 /* ---------------- copying, moving, deleting ---------------- */
 
 static char copybuf[2048];
+static int op_err;		/* why the first thing that failed failed (errno) */
+
+static int fail(void)
+{
+	if (!op_err)
+		op_err = errno ? errno : EIO;
+	return -1;
+}
+
+static const char *short_path(const char *p);
+
+/* why it failed, to show (b: n bytes); dir: where it was going */
+static void why(char *b, int n, int err, const char *dir)
+{
+	struct statfs sf;
+	char fr[24];
+
+	switch (err) {
+	case EROFS:
+		snprintf(b, n, "%s is in the ROM, which is read-only. "
+			 "Use Temp (/tmp) or Var (/var).", short_path(dir));
+		break;
+	case ENOSPC:
+		if (statfs(dir, &sf) == 0) {
+			fmt_size(fr, (long)sf.f_bavail * sf.f_bsize);
+			snprintf(b, n, "There isn't enough room in %s: only %s is free.",
+				 short_path(dir), fr);
+		} else
+			snprintf(b, n, "There isn't enough room in %s.", short_path(dir));
+		break;
+	case EACCES:
+	case EPERM:
+		snprintf(b, n, "Permission denied.");
+		break;
+	case ENOENT:
+		snprintf(b, n, "It isn't there any more.");
+		break;
+	default:
+		snprintf(b, n, "%s.", strerror(err));
+	}
+}
 
 static int copy_file(const char *src, const char *dst, int mode)
 {
@@ -623,22 +669,27 @@ static int copy_file(const char *src, const char *dst, int mode)
 
 	in = open(src, O_RDONLY);
 	if (in < 0)
-		return -1;
+		return fail();
 	out = open(dst, O_WRONLY | O_CREAT | O_TRUNC, mode & 0777);
 	if (out < 0) {
+		fail();
 		close(in);
 		return -1;
 	}
-	while ((n = read(in, copybuf, sizeof copybuf)) > 0)
-		if (write(out, copybuf, n) != n) {
-			ok = 0;
+	while ((n = read(in, copybuf, sizeof copybuf)) > 0) {
+		int w = write(out, copybuf, n);
+		if (w != n) {
+			if (w >= 0)
+				errno = ENOSPC;		/* (written short: full) */
+			ok = fail() + 1;
 			break;
 		}
+	}
 	if (n < 0)
-		ok = 0;
+		ok = fail() + 1;
 	close(in);
 	if (close(out) < 0)
-		ok = 0;
+		ok = fail() + 1;
 	if (!ok)
 		unlink(dst);			/* (a disk full: don't leave half) */
 	return ok ? 0 : -1;
@@ -654,14 +705,15 @@ static int copy_tree(const char *src, const char *dst, int depth)
 	int r = 0;
 
 	if (stat(src, &st) < 0 || depth > 24)
-		return -1;
+		return fail();
 	if (!S_ISDIR(st.st_mode))
 		return copy_file(src, dst, st.st_mode);
 	if (mkdir(dst, (st.st_mode & 0777) | 0700) < 0)
-		return -1;
+		return fail();
 	d = opendir(src);
 	a = malloc(2 * PATH_LEN);
 	if (!d || !a) {
+		fail();
 		if (d)
 			closedir(d);
 		free(a);
@@ -690,9 +742,9 @@ static int delete_tree(const char *path, int depth)
 	int r = 0;
 
 	if (lstat(path, &st) < 0)
-		return -1;
+		return fail();
 	if (!S_ISDIR(st.st_mode))
-		return unlink(path);
+		return unlink(path) < 0 ? fail() : 0;
 	if (depth > 24)
 		return -1;
 	d = opendir(path);
@@ -709,7 +761,7 @@ static int delete_tree(const char *path, int depth)
 		closedir(d);
 	free(a);
 	if (rmdir(path) < 0)
-		r = -1;
+		r = fail();
 	return r;
 }
 
@@ -744,7 +796,6 @@ static void count_tree(const char *path, long *bytes, int *files, int *dirs, int
 	free(a);
 }
 
-static const char ro_hint[] = "\n\n(The ROM file system is read-only:\nuse Temp (/tmp) or Var (/var).)";
 
 static void refresh_all(void)
 {
@@ -763,17 +814,52 @@ static void select_names(FileMgr *f, char **names, int n);
  */
 static void transfer(Win *owner, char **src, int n, const char *dir, int move, FileMgr *show)
 {
-	static char dst[PATH_LEN], name[256], msg[400];
-	char **done = calloc(n + 1, sizeof *done);
-	struct stat ss, ds;
+	static char dst[PATH_LEN], name[256], msg[400], reason[160];
+	char **done;
+	struct stat ss, ds, dd;
+	struct statfs sf;
 	int i, r, nd = 0, failed = 0, kept = 0;
 
+	op_err = 0;
+	/* somewhere it can't go at all: say so now */
+	if (access(dir, W_OK) < 0 || stat(dir, &dd) < 0) {
+		why(reason, sizeof reason, errno, dir);
+		snprintf(msg, sizeof msg, "Cannot %s anything there.\n\n%s", move ? "move" : "copy", reason);
+		msgbox(owner, move ? "Move" : "Copy", msg, MB_OK | MB_EXCLAIM);
+		return;
+	}
+	/* more than there is room for (what is copied: moving within a
+	 * file system takes no room) */
+	if (statfs(dir, &sf) == 0) {
+		long need = 0, have = (long)sf.f_bavail * sf.f_bsize;
+		int files = 0, dirs = 0;
+		busy(1);
+		for (i = 0; i < n; i++)
+			if (stat(src[i], &ss) == 0 && (!move || ss.st_dev != dd.st_dev))
+				count_tree(src[i], &need, &files, &dirs, 0);
+		busy(0);
+		if (need > have) {
+			char a[24], b[24];
+			fmt_size(a, need);
+			fmt_size(b, have);
+			if (n == 1)
+				snprintf(msg, sizeof msg, "\"%.40s\" is %s, but there is only %s free in %s.",
+					 base_name(src[0]), a, b, short_path(dir));
+			else
+				snprintf(msg, sizeof msg, "These %d items are %s, but there is only %s free in %s.",
+					 n, a, b, short_path(dir));
+			msgbox(owner, move ? "Move" : "Copy", msg, MB_OK | MB_EXCLAIM);
+			return;
+		}
+	}
+	done = calloc(n + 1, sizeof *done);
 	if (!done)
 		return;
 	busy(1);
 	for (i = 0; i < n; i++) {
 		snprintf(name, sizeof name, "%s", base_name(src[i]));
 		if (!strcmp(src[i], "/") || stat(src[i], &ss) < 0) {
+			fail();
 			failed++;
 			continue;
 		}
@@ -808,6 +894,8 @@ static void transfer(Win *owner, char **src, int n, const char *dir, int move, F
 		}
 		if (move) {
 			r = rename(src[i], dst);
+			if (r < 0 && errno != EXDEV)
+				fail();
 			if (r < 0 && errno == EXDEV) {
 				/* to another file system: copy, then delete */
 				r = copy_tree(src[i], dst, 0);
@@ -827,12 +915,16 @@ static void transfer(Win *owner, char **src, int n, const char *dir, int move, F
 		select_names(show, done, nd);
 	free_list(done, nd);
 	if (failed) {
-		snprintf(msg, sizeof msg, "%d item%s could not be %s.%s", failed, failed == 1 ? "" : "s",
-			 move ? "moved" : "copied", ro_hint);
-		msgbox(owner, "File Manager", msg, MB_OK | MB_EXCLAIM);
-	} else if (kept)
-		msgbox(owner, "Move", "They were copied, but the originals could\nnot be deleted.",
-		       MB_OK | MB_EXCLAIM);
+		why(reason, sizeof reason, op_err, dir);
+		snprintf(msg, sizeof msg, "%d item%s could not be %s.\n\n%s", failed, failed == 1 ? "" : "s",
+			 move ? "moved" : "copied", reason);
+		msgbox(owner, move ? "Move" : "Copy", msg, MB_OK | MB_EXCLAIM);
+	} else if (kept) {
+		parent_dir(dst, src[0]);
+		why(reason, sizeof reason, op_err, dst);
+		snprintf(msg, sizeof msg, "They were copied, but the originals\ncould not be deleted.\n\n%s", reason);
+		msgbox(owner, "Move", msg, MB_OK | MB_EXCLAIM);
+	}
 }
 
 /* ---------------- the clipboard ---------------- */
@@ -924,16 +1016,22 @@ typedef struct {
 	int colmajor;		/* the list view: down, then across */
 	int x0, y0;		/* the first cell */
 	int len;		/* the view's height (width in the list view) */
+	int vw;			/* the view's width */
 } Geom;
+
+static void columns(FileMgr *f, int W, int *x);
 
 static void geom(FileMgr *f, Geom *g)
 {
 	Rect c;
+	int avail, x[5], lines;
 
 	win_client(f->view, &c);
 	g->colmajor = 0;
 	g->x0 = g->y0 = PAD;
 	g->len = c.b;
+	g->vw = c.r;
+	avail = c.r > 2 * PAD ? c.r - 2 * PAD : 1;
 	switch (f->mode) {
 	case V_ICONS:
 		g->per = UDIV16(c.r > 2 * PAD ? c.r - 2 * PAD : 1, ICON_CW);
@@ -945,26 +1043,34 @@ static void geom(FileMgr *f, Geom *g)
 		g->ch = ICON_CH;
 		break;
 	case V_SMALL:
-		g->cw = f->namew;
+		/* as wide as the longest name, if the view is; the room left
+		 * over is shared out */
+		g->cw = f->namew < avail ? f->namew : avail;
 		g->ch = ROW_H + 1;
-		g->per = UDIV16(c.r > 2 * PAD ? c.r - 2 * PAD : 1, g->cw);
+		g->per = UDIV16(avail, g->cw);
 		if (g->per < 1)
 			g->per = 1;
+		g->cw = UDIV16(avail, g->per);
 		break;
 	case V_LIST:
-		g->cw = f->namew;
+		g->cw = f->namew < avail ? f->namew : avail;
 		g->ch = ROW_H;
 		g->per = UDIV16(c.b > 2 * PAD ? c.b - 2 * PAD : 1, g->ch);
 		if (g->per < 1)
 			g->per = 1;
+		lines = UDIV16(f->n + g->per - 1, g->per);
+		if (lines > 0 && MUL16(lines, g->cw) < avail)
+			g->cw = UDIV16(avail, lines);	/* (few columns: wider) */
 		g->colmajor = 1;
 		g->len = c.r;
 		break;
 	default:
-		g->cw = c.r;
+		columns(f, c.r, x);
+		g->cw = x[4] > c.r ? x[4] : c.r;
 		g->ch = ROW_H;
 		g->per = 1;
-		g->x0 = g->y0 = 0;
+		g->x0 = -f->hscroll;
+		g->y0 = 0;
 	}
 }
 
@@ -983,22 +1089,23 @@ static void cell(FileMgr *f, const Geom *g, int i, Rect *r)
 	set_rect(r, x, y, x + g->cw, y + g->ch);
 }
 
-/* the details view's columns: name, size, modified, type (x[4] = the
- * right edge; a column too many for the width starts at x[4]) */
-static void columns(int W, int *x)
+/* the details view's columns: name, size, date, type, where each starts
+ * (from the left of everything, before scrolling across); x[4] = the
+ * right of the last. Unless its width was set, the name fills the
+ * view's width W. */
+static void columns(FileMgr *f, int W, int *x)
 {
-	static const int cw[3] = { 48, 46, 56 };
-	int k, n = 3, rest = 0;
+	int k, nw = f->colw[0];
 
-	for (k = 0; k < 3; k++)
-		rest += cw[k];
-	while (n && W - rest < 64)
-		rest -= cw[--n];		/* (type goes first, then modified) */
+	if (!nw) {
+		nw = W - f->colw[1] - f->colw[2] - f->colw[3];
+		if (nw < 96)
+			nw = 96;
+	}
 	x[0] = 0;
-	x[1] = W - rest;
-	for (k = 0; k < 3; k++)
-		x[k + 2] = k < n ? x[k + 1] + cw[k] : W;
-	x[4] = W;
+	x[1] = nw;
+	for (k = 1; k < 4; k++)
+		x[k + 1] = x[k] + f->colw[k];
 }
 
 /* the part of cell r that is the item: its icon and name */
@@ -1013,7 +1120,7 @@ static void body(FileMgr *f, const Geom *g, int i, const Rect *r, Rect *b)
 	w = 13 + f->e[i].tw + 3;
 	if (f->mode == V_DETAILS) {
 		int x[5];
-		columns(g->cw, x);
+		columns(f, g->vw, x);
 		if (w > x[1])
 			w = x[1];
 	} else if (w > g->cw)
@@ -1023,6 +1130,17 @@ static void body(FileMgr *f, const Geom *g, int i, const Rect *r, Rect *b)
 
 /* the item at (x, y) in the view, or -1; on its icon or name only if
  * exact (else anywhere in its cell) */
+/* content minus client coordinates */
+static int cdx(FileMgr *f, const Geom *g)
+{
+	return g->colmajor ? f->scroll : f->mode == V_DETAILS ? f->hscroll : 0;
+}
+
+static int cdy(FileMgr *f, const Geom *g)
+{
+	return g->colmajor ? 0 : f->scroll;
+}
+
 static int item_at(FileMgr *f, int x, int y, int exact)
 {
 	Geom g;
@@ -1084,11 +1202,43 @@ static int content_len(FileMgr *f, const Geom *g)
 	return MUL16(lines, g->colmajor ? g->cw : g->ch) + 2 * g->y0;
 }
 
+/* details: a scroll bar across only when the columns are wider than
+ * the view */
+static void details_hbar(FileMgr *f)
+{
+	Rect c;
+	int x[5], want;
+
+	if (f->mode != V_DETAILS)
+		return;
+	win_client(f->view, &c);
+	columns(f, c.r, x);
+	want = x[4] > c.r;
+	if (!(f->view->style & S_HSCROLL) != !want) {
+		f->view->style ^= S_HSCROLL;
+		invalidate(f->view);
+	}
+}
+
 static void update_scroll(FileMgr *f)
 {
 	Geom g;
 	int max;
 
+	if (f->mode == V_DETAILS) {
+		Rect c;
+		int x[5];
+		win_client(f->view, &c);
+		columns(f, c.r, x);
+		max = x[4] - c.r;
+		if (f->hscroll > max)
+			f->hscroll = max;
+		if (f->hscroll < 0)
+			f->hscroll = 0;
+		if (f->view->style & S_HSCROLL)
+			set_scroll(f->view, 0, f->hscroll, max, c.r);
+	} else
+		f->hscroll = 0;
 	geom(f, &g);
 	max = content_len(f, &g) - g.len;
 	if (max < 0)
@@ -1117,6 +1267,19 @@ static void scroll_to(FileMgr *f, int pos)
 		scroll_client(f->view, -d, 0);
 	else
 		scroll_client(f->view, 0, -d);
+}
+
+/* details: scroll across to pos */
+static void details_scroll(FileMgr *f, int pos)
+{
+	int old = f->hscroll;
+
+	f->hscroll = pos;
+	update_scroll(f);
+	if (f->hscroll != old) {
+		invalidate(f->view);
+		invalidate(f->hdr);
+	}
 }
 
 static void show_item(FileMgr *f, int i)
@@ -1297,7 +1460,7 @@ static void set_title(FileMgr *f)
 {
 	char t[40];
 
-	snprintf(t, sizeof t, "%.22s - File Manager", strcmp(f->dir, "/") ? base_name(f->dir) : "Root");
+	snprintf(t, sizeof t, "%.22s - File Manager", strcmp(f->dir, "/") ? base_name(f->dir) : "/");
 	win_set_text(f->w, t);
 }
 
@@ -1365,11 +1528,9 @@ static void fm_load(FileMgr *f)
 		closedir(d);
 	}
 	fm_sort(f);
-	f->namew = maxw + 18;
+	f->namew = maxw + 18;		/* (geom() keeps it within the view) */
 	if (f->namew < 56)
 		f->namew = 56;
-	if (f->namew > 130)
-		f->namew = 130;
 	f->rdonly = access(f->dir, W_OK) < 0;
 	f->freeb = -1;
 	if (!f->rdonly && statfs(f->dir, &sf) == 0)
@@ -1469,7 +1630,7 @@ static int fm_go(FileMgr *f, const char *path, const char *select, int hist)
 		f->hpos = f->hn - 1;
 	}
 	strcpy(f->dir, p);
-	f->scroll = 0;
+	f->scroll = f->hscroll = 0;
 	f->cur = f->anchor = 0;
 	f->nfind = 0;
 	fm_load(f);
@@ -1642,19 +1803,20 @@ static void paint_item(FileMgr *f, const Geom *g, int i, const Rect *r, int focu
 		return;
 	}
 	{
-		int x[5], c2 = sel ? C_WHITE : C_SILVER;
-		columns(r->r - r->l, x);
-		text_fit(r->l + 13, r->t + 1, e->name, x[1] - 16, colr, F_UI);
-		if (x[2] > x[1] && e->kind != FK_DIR) {
+		int x[5], c2 = sel ? C_WHITE : C_SILVER, L = r->l, tw;
+		columns(f, g->vw, x);
+		text_fit(L + 13, r->t + 1, e->name, x[1] - 16, colr, F_UI);
+		if (e->kind != FK_DIR) {
 			fmt_size(b, e->size);
-			text(x[2] - 4 - text_w(b, F_UI), r->t + 1, b, c2, F_UI);
+			tw = text_w(b, F_UI);
+			if (tw <= x[2] - x[1] - 6)
+				text(L + x[2] - 4 - tw, r->t + 1, b, c2, F_UI);
+			else
+				text_fit(L + x[1] + 4, r->t + 1, b, x[2] - x[1] - 6, c2, F_UI);
 		}
-		if (x[3] > x[2]) {
-			fmt_time(b, e->mtime, 0);
-			text_fit(x[2] + 4, r->t + 1, b, x[3] - x[2] - 6, c2, F_UI);
-		}
-		if (x[4] > x[3])
-			text_fit(x[3] + 4, r->t + 1, type_name(e), x[4] - x[3] - 6, c2, F_UI);
+		fmt_time(b, e->mtime, 0);
+		text_fit(L + x[2] + 4, r->t + 1, b, x[3] - x[2] - 6, c2, F_UI);
+		text_fit(L + x[3] + 4, r->t + 1, type_name(e), x[4] - x[3] - 6, c2, F_UI);
 	}
 }
 
@@ -1698,7 +1860,7 @@ static void paint_view(FileMgr *f)
 			paint_item(f, &g, i, &r, focus);
 	}
 	if (f->banding) {
-		int dx = g.colmajor ? f->scroll : 0, dy = g.colmajor ? 0 : f->scroll;
+		int dx = cdx(f, &g), dy = cdy(f, &g);
 		frame(f->band.l - dx, f->band.t - dy, f->band.r - dx, f->band.b - dy, C_ACCENT);
 	}
 }
@@ -1720,8 +1882,8 @@ static void band_update(FileMgr *f)
 	int i, in, dx, dy, cx, cy;
 
 	geom(f, &g);
-	dx = g.colmajor ? f->scroll : 0;
-	dy = g.colmajor ? 0 : f->scroll;
+	dx = cdx(f, &g);
+	dy = cdy(f, &g);
 	cx = f->mx + dx;
 	cy = f->my + dy;
 	set_rect(&f->band, f->px < cx ? f->px : cx, f->py < cy ? f->py : cy,
@@ -1752,8 +1914,8 @@ static void band_end(FileMgr *f)
 	int dx, dy;
 
 	geom(f, &g);
-	dx = g.colmajor ? f->scroll : 0;
-	dy = g.colmajor ? 0 : f->scroll;
+	dx = cdx(f, &g);
+	dy = cdy(f, &g);
 	set_rect(&r, f->band.l - dx, f->band.t - dy, f->band.r - dx, f->band.b - dy);
 	f->banding = 0;
 	inval_frame(f->view, &r);
@@ -1959,8 +2121,11 @@ static int view_proc(Win *w, int msg, int a, int b)
 		paint_view(f);
 		return 1;
 	case M_SIZE:
+		details_hbar(f);
 		update_scroll(f);
 		invalidate(w);
+		if (f->hdr)
+			invalidate(f->hdr);
 		return 1;
 	case M_FOCUS:
 		if (f->addr && win_shown(f->addr) && a) {
@@ -1971,8 +2136,26 @@ static int view_proc(Win *w, int msg, int a, int b)
 			if ((f->e[i].sel & 1) || i == f->cur)
 				inval_item(f, i);
 		return 1;
-	case M_VSCROLL:
 	case M_HSCROLL:
+		if (f->mode == V_DETAILS) {
+			Rect c;
+			win_client(w, &c);
+			to = f->hscroll;
+			switch (a) {
+			case SB_LINEUP: to -= 16; break;
+			case SB_LINEDOWN: to += 16; break;
+			case SB_PAGEUP: to -= c.r - 16; break;
+			case SB_PAGEDOWN: to += c.r - 16; break;
+			case SB_THUMB: to = b; break;
+			case SB_TOP: to = 0; break;
+			case SB_BOTTOM: to = 30000; break;
+			default: return 1;
+			}
+			details_scroll(f, to);
+			return 1;
+		}
+		/* fall through */
+	case M_VSCROLL:
 		geom(f, &g);
 		k = g.colmajor ? g.cw : g.ch;
 		switch (a) {
@@ -2007,8 +2190,8 @@ static int view_proc(Win *w, int msg, int a, int b)
 		f->mx = a;
 		f->my = b;
 		geom(f, &g);
-		f->px = a + (g.colmajor ? f->scroll : 0);
-		f->py = b + (g.colmajor ? 0 : f->scroll);
+		f->px = a + cdx(f, &g);
+		f->py = b + cdy(f, &g);
 		f->dragging = f->banding = 0;
 		i = f->press = item_at(f, a, b, 1);
 		if (i >= 0) {
@@ -2053,8 +2236,7 @@ static int view_proc(Win *w, int msg, int a, int b)
 		f->my = b;
 		if (f->press >= 0 && !f->dragging) {
 			geom(f, &g);
-			k = abs(a + (g.colmajor ? f->scroll : 0) - f->px) +
-			    abs(b + (g.colmajor ? 0 : f->scroll) - f->py);
+			k = abs(a + cdx(f, &g) - f->px) + abs(b + cdy(f, &g) - f->py);
 			if (k > 4 && (f->e[f->press].sel & 1))
 				f->dragging = 1;
 		}
@@ -2149,13 +2331,17 @@ static int view_proc(Win *w, int msg, int a, int b)
 				to = 0;
 			break;
 		case K_LEFT:
-			if (f->mode == V_DETAILS)
-				return 0;
+			if (f->mode == V_DETAILS) {
+				details_scroll(f, f->hscroll - 16);
+				return 1;
+			}
 			to = f->cur - (g.colmajor ? g.per : 1);
 			break;
 		case K_RIGHT:
-			if (f->mode == V_DETAILS)
-				return 0;
+			if (f->mode == V_DETAILS) {
+				details_scroll(f, f->hscroll + 16);
+				return 1;
+			}
 			to = f->cur + (g.colmajor ? g.per : 1);
 			if (f->cur < 0)
 				to = 0;
@@ -2211,47 +2397,146 @@ static int view_proc(Win *w, int msg, int a, int b)
 
 /* ---------------- the details view's headings ---------------- */
 
+/* column k as wide as what is in it */
+static void fit_column(FileMgr *f, int k)
+{
+	char b[32];
+	const char *t;
+	int i, w = text_w(col_names[k], F_UI) + 16, tw;
+
+	for (i = 0; i < f->n; i++) {
+		Entry *e = &f->e[i];
+		switch (k) {
+		case 0:
+			tw = 13 + e->tw + 6;
+			break;
+		case 1:
+			if (e->kind == FK_DIR)
+				continue;
+			fmt_size(b, e->size);
+			tw = text_w(b, F_UI) + 10;
+			break;
+		case 2:
+			fmt_time(b, e->mtime, 0);
+			tw = text_w(b, F_UI) + 10;
+			break;
+		default:
+			t = type_name(e);
+			tw = text_w(t, F_UI) + 10;
+		}
+		if (tw > w)
+			w = tw;
+	}
+	if (w > 400)
+		w = 400;
+	f->colw[k] = def_colw[k] = w;
+}
+
+/* the line between column k and the next under x (header coordinates),
+ * or -1 */
+static int col_edge(FileMgr *f, const int *x, int a)
+{
+	int k;
+
+	for (k = 3; k >= 0; k--)
+		if (a >= x[k + 1] - f->hscroll - 3 && a <= x[k + 1] - f->hscroll + 2)
+			return k;
+	return -1;
+}
+
+static void columns_changed(FileMgr *f)
+{
+	details_hbar(f);
+	update_scroll(f);
+	invalidate(f->hdr);
+	invalidate(f->view);
+}
+
+/* the details view's headings: click one to sort by it (again: the
+ * other way); drag the line at a heading's right to make it wider or
+ * narrower, double click the line to fit what is in the column */
 static int hdr_proc(Win *w, int msg, int a, int b)
 {
-	static const char *const names[4] = { "Name", "Size", "Date", "Type" };
 	FileMgr *f = w->data;
 	Rect c, vc;
-	int x[5], k, cx;
+	int x[5], k, cx, nw;
 
-	if (!f->view || (msg != M_PAINT && msg != M_LDOWN && msg != M_LDBL))
+	if (!f->view || (msg != M_PAINT && msg != M_LDOWN && msg != M_LDBL && msg != M_MOVE &&
+			 msg != M_LUP && msg != M_CURSOR))
 		return def_proc(w, msg, a, b);
 	win_client(w, &c);
 	win_client(f->view, &vc);
-	columns(vc.r, x);
+	columns(f, vc.r, x);
 	switch (msg) {
 	case M_PAINT:
 		fill(0, 0, c.r, c.b, C_BG);
 		hline(0, c.r, c.b - 1, C_LINE);
 		for (k = 0; k < 4; k++) {
-			int l = x[k], r = x[k + 1], tw;
-			if (r <= l)
+			int l = x[k] - f->hscroll, r = x[k + 1] - f->hscroll, tw;
+			if (r <= 0 || l >= c.r)
 				continue;
-			if (k)
-				vline(l, 1, c.b - 2, C_LINE);
-			tw = text_w(names[k], F_UI);
-			if (k == 1) {
-				text(r - 4 - tw, 1, names[k], f->sort == k ? C_WHITE : C_SILVER, F_UI);
-				cx = r - 4 - tw - 6;
+			vline(r - 1, 1, c.b - 2, f->resizing == k ? C_ACCENT : C_LINE);
+			tw = text_w(col_names[k], F_UI);
+			if (k == 1 && tw <= r - l - 8) {
+				text(r - 5 - tw, 1, col_names[k], f->sort == k ? C_WHITE : C_SILVER, F_UI);
+				cx = r - 5 - tw - 6;
 			} else {
-				text_fit(l + (k ? 4 : 13), 1, names[k], r - l - 14, f->sort == k ? C_WHITE : C_SILVER, F_UI);
+				text_fit(l + (k ? 4 : 13), 1, col_names[k], r - l - (k ? 8 : 16),
+					 f->sort == k ? C_WHITE : C_SILVER, F_UI);
 				cx = l + (k ? 4 : 13) + tw + 6;
-				if (cx > r - 4)
+				if (cx > r - 5)
 					cx = -1;
 			}
 			if (f->sort == k && cx >= 0)
 				chevron(cx, 5, !f->rev, C_ACCENT);
 		}
 		return 1;
+	case M_CURSOR:
+		return col_edge(f, x, a) >= 0 ? PTR_SIZE_WE : PTR_ARROW;
 	case M_LDOWN:
-	case M_LDBL:
+		k = col_edge(f, x, a);
+		if (k >= 0) {
+			f->resizing = k;
+			f->rs_x0 = a;
+			f->rs_w0 = x[k + 1] - x[k];
+			set_pointer(PTR_SIZE_WE);
+			invalidate(w);
+			return 1;
+		}
 		for (k = 0; k < 4; k++)
-			if (a >= x[k] && a < x[k + 1])
+			if (a + f->hscroll >= x[k] && a + f->hscroll < x[k + 1])
 				send(f->w, M_COMMAND, k == f->sort ? CM_S_DESC : CM_S_NAME + k, 0);
+		return 1;
+	case M_LDBL:
+		k = col_edge(f, x, a);
+		if (k >= 0) {
+			fit_column(f, k);
+			columns_changed(f);
+		} else
+			for (k = 0; k < 4; k++)
+				if (a + f->hscroll >= x[k] && a + f->hscroll < x[k + 1])
+					send(f->w, M_COMMAND, k == f->sort ? CM_S_DESC : CM_S_NAME + k, 0);
+		return 1;
+	case M_MOVE:
+		k = f->resizing;
+		if (k < 0)
+			return 1;
+		nw = f->rs_w0 + a - f->rs_x0;
+		if (nw < (k ? 24 : 40))
+			nw = k ? 24 : 40;
+		if (nw > 400)
+			nw = 400;
+		if (nw != x[k + 1] - x[k]) {
+			f->colw[k] = def_colw[k] = nw;
+			columns_changed(f);
+		}
+		return 1;
+	case M_LUP:
+		if (f->resizing >= 0) {
+			f->resizing = -1;
+			invalidate(w);
+			set_pointer(PTR_ARROW);
+		}
 		return 1;
 	}
 	return def_proc(w, msg, a, b);
@@ -2358,9 +2643,9 @@ static void crumbs_layout(FileMgr *f, int W)
 	const char *d = f->dir;
 	int n = 0, i, x, total;
 
-	/* the parts: Root, then each folder's name */
+	/* the parts: /, then each folder's name */
 	f->seg_end[n] = 1;
-	wd[n++] = text_w("Root", F_UI) + 6;
+	wd[n++] = text_w("/", F_UI) + 6;
 	for (i = 1; d[i] && n < NSEG; ) {
 		int s = i;
 		while (d[i] && d[i] != '/')
@@ -2406,12 +2691,12 @@ static int crumbs_proc(Win *w, int msg, int a, int b)
 		if (f->seg_first)
 			text(4, 3, "...", C_SILVER, F_UI);
 		for (i = f->seg_first; i < f->nseg; i++) {
-			/* (after Root's end comes the name; after the others', a /) */
+			/* (after the root's end comes the name; after the others', a /) */
 			int s = i > 1 ? f->seg_end[i - 1] + 1 : 1, last = i == f->nseg - 1;
 			if (i > f->seg_first)
 				text(f->seg_l[i] - SEP_W + 2, 3, ">", C_GRAY, F_UI);
 			if (i == 0)
-				text(f->seg_l[i] + 3, 3, "Root", last ? C_WHITE : C_SILVER, F_UI);
+				text(f->seg_l[i] + 3, 3, "/", last ? C_WHITE : C_SILVER, F_UI);
 			else
 				textn(f->seg_l[i] + 3, 3, f->dir + s, f->seg_end[i] - s,
 				      last ? C_WHITE : C_SILVER, F_UI);
@@ -2564,6 +2849,7 @@ static void fm_layout(FileMgr *f)
 		vh -= HDR_H;
 	}
 	win_move(f->view, x, y, vw > 8 ? vw : 8, vh > 8 ? vh : 8);
+	details_hbar(f);
 	update_scroll(f);
 	invalidate(f->w);
 }
@@ -2575,7 +2861,7 @@ static void set_mode(FileMgr *f, int mode)
 	f->mode = def_mode = mode;
 	f->view->style &= ~(S_VSCROLL | S_HSCROLL);
 	f->view->style |= mode == V_LIST ? S_HSCROLL : S_VSCROLL;
-	f->scroll = 0;
+	f->scroll = f->hscroll = 0;
 	f->view->vpos = f->view->hpos = 0;
 	fm_layout(f);
 	invalidate(f->view);
@@ -2604,8 +2890,8 @@ static void fm_paint(FileMgr *f)
 		sprintf(buf, sb ? "%d selected (%s)" : "%d selected", ns, fr);
 	} else {
 		fmt_size(fr, f->bytes);
-		sprintf(buf, "%d folder%s, %d file%s (%s)", f->dirs, f->dirs == 1 ? "" : "s",
-			f->files, f->files == 1 ? "" : "s", fr);
+		sprintf(buf, f->files ? "%d folder%s, %d file%s (%s)" : "%d folder%s, %d file%s",
+			f->dirs, f->dirs == 1 ? "" : "s", f->files, f->files == 1 ? "" : "s", fr);
 	}
 	if (f->rdonly)
 		strcpy(fr, "Read-only");
@@ -2824,6 +3110,7 @@ static void delete_selection(FileMgr *f)
 	if (msgbox(f->w, "Delete", msg, MB_YESNO | MB_QUESTION) != ID_YES)
 		return;
 	busy(1);
+	op_err = 0;
 	for (i = 0; i < f->n; i++)
 		if (f->e[i].sel & 1) {
 			path_join(p, f->dir, f->e[i].name);
@@ -2833,8 +3120,10 @@ static void delete_selection(FileMgr *f)
 	busy(0);
 	refresh_all();
 	if (failed) {
-		snprintf(msg, sizeof msg, "%d item%s could not be deleted.%s", failed,
-			 failed == 1 ? "" : "s", ro_hint);
+		static char reason[160];
+		why(reason, sizeof reason, op_err, f->dir);
+		snprintf(msg, sizeof msg, "%d item%s could not be deleted.\n\n%s", failed,
+			 failed == 1 ? "" : "s", reason);
 		msgbox(f->w, "Delete", msg, MB_OK | MB_EXCLAIM);
 	}
 }
@@ -2866,8 +3155,10 @@ static void rename_item(FileMgr *f)
 		return;
 	}
 	if (rename(from, to) < 0) {
-		msgbox(f->w, "Rename", "Cannot rename it.\n\n(The ROM file system is read-only.)",
-		       MB_OK | MB_EXCLAIM);
+		static char msg[200];
+		why(from, 160, errno, f->dir);
+		snprintf(msg, sizeof msg, "Cannot rename it.\n\n%s", from);
+		msgbox(f->w, "Rename", msg, MB_OK | MB_EXCLAIM);
 		return;
 	}
 	refresh_all();
@@ -2897,9 +3188,14 @@ static void new_item(FileMgr *f, int folder)
 			close(fd);
 	}
 	if (fd < 0) {
-		msgbox(f->w, "File Manager", errno == EEXIST ? "There is already something with that name." :
-		       "Cannot make it.\n\n(The ROM file system is read-only:\nuse Temp (/tmp) or Var (/var).)",
-		       MB_OK | MB_EXCLAIM);
+		static char msg[200];
+		if (errno == EEXIST)
+			strcpy(msg, "There is already something with that name.");
+		else {
+			strcpy(msg, "Cannot make it.\n\n");
+			why(msg + strlen(msg), 160, errno, f->dir);
+		}
+		msgbox(f->w, "File Manager", msg, MB_OK | MB_EXCLAIM);
 		return;
 	}
 	refresh_all();
@@ -3193,6 +3489,8 @@ void app_filemgr(const char *dir)
 	f->dirs_first = def_dirs_first;
 	f->hidden = def_hidden;
 	f->show_places = def_places;
+	memcpy(f->colw, def_colw, sizeof f->colw);
+	f->resizing = -1;
 	f->cur = f->anchor = f->hover = f->drop = f->pdrop = f->phover = f->press = -1;
 	strcpy(f->dir, "/");
 	w = win_create(root, nx, ny, ww, wh, S_OVERLAPPED, "File Manager", fm_proc, f);
