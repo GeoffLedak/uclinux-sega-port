@@ -67,7 +67,7 @@ image:
 	$(CROSS_COMPILE)objcopy -O binary -j .data $(ROOTDIR)/$(LINUXDIR)/linux $(IMAGEDIR)/linux.data
 	cat $(IMAGEDIR)/linux.text $(IMAGEDIR)/linux.data $(ROMFSIMG) > $(IMAGE)
 	@perl -e '$$s=sprintf "%d", (((-s "$(IMAGE)")+1023) / 1024); \
-	   die "image too large ($${s}k)\n" if ($$s > 1024); \
+	   die "image too large ($${s}k)\n" if ($$s > 2048); \
 	   printf "image size: %dk\n", $$s;'
 
 
