@@ -449,7 +449,7 @@ static void paint_task(int i, const Rect *r)
 	else if (!mini)
 		round_fill(r->l, r->t + 1, r->r, r->b - 1, C_LINE);
 	draw_icon(r->l + 2, r->t, w->icon ? w->icon : icon_terminal, 16);
-	text_fit(r->l + 21, r->t + 5, w->text, r->r - r->l - 24, mini ? C_SILVER : C_WHITE, F_NORMAL);
+	text_fit(r->l + 21, r->t + 5, w->text, r->r - r->l - 24, mini ? C_SILVER : C_WHITE, F_UI);
 }
 
 static int panel_proc(Win *w, int msg, int a, int b)
@@ -557,11 +557,11 @@ void desktop_resize(void)
 /* The application launcher                                          */
 /* ---------------------------------------------------------------- */
 
-#define L_W		218
+#define L_W		232
 #define L_H		152
 #define HEAD_H		20		/* the search field */
 #define FOOT_H		18		/* Run Command and Leave */
-#define CAT_W		86
+#define CAT_W		104
 #define CAT_ROW		12
 #define APP_ROW		18
 #define APPS_Y		HEAD_H
@@ -628,9 +628,9 @@ static void foot_rect(int which, Rect *r)
 	int y = L_H - 2 - FOOT_H + 2;
 
 	if (which == FOOT_RUN)
-		set_rect(r, 4, y, 4 + 86, y + FOOT_H - 4);
+		set_rect(r, 4, y, 4 + 102, y + FOOT_H - 4);
 	else
-		set_rect(r, L_W - 2 - 4 - 52, y, L_W - 2 - 4, y + FOOT_H - 4);
+		set_rect(r, L_W - 2 - 4 - 66, y, L_W - 2 - 4, y + FOOT_H - 4);
 }
 
 static void l_paint(Win *w, Launcher *l)
@@ -644,11 +644,11 @@ static void l_paint(Win *w, Launcher *l)
 	round_frame(4, 3, c.r - 4, HEAD_H - 3, C_ACCENT);
 	draw_icon(8, 6, small_search, 8);
 	if (l->search[0]) {
-		int x = text(20, 6, l->search, C_WHITE, F_NORMAL);
+		int x = text(20, 6, l->search, C_WHITE, F_UI);
 		if (l->caret)
 			vline(x, 5, 15, C_WHITE);
 	} else {
-		text(20, 6, "Search...", C_GRAY, F_NORMAL);
+		text(20, 6, "Search...", C_GRAY, F_UI);
 		if (l->caret)
 			vline(19, 5, 15, C_WHITE);
 	}
@@ -659,7 +659,7 @@ static void l_paint(Win *w, Launcher *l)
 			round_fill(3, y, CAT_W - 2, y + CAT_ROW - 1, C_SELECT);
 		else if (i == l->hot_cat)
 			round_fill(3, y, CAT_W - 2, y + CAT_ROW - 1, C_LINE);
-		text_fit(7, y + 2, cat_names[i], CAT_W - 12, C_WHITE, F_NORMAL);
+		text_fit(7, y + 2, cat_names[i], CAT_W - 12, C_WHITE, F_UI);
 	}
 	vline(CAT_W, APPS_Y + 2, APPS_Y + APPS_H - 2, C_LINE);
 	/* the applications */
@@ -673,22 +673,22 @@ static void l_paint(Win *w, Launcher *l)
 		else if (i == l->hot_app)
 			round_fill(CAT_W + 3, y, c.r - 3, y + APP_ROW - 1, C_LINE);
 		draw_icon(CAT_W + 5, y + 1, a->icon, 16);
-		text_fit(CAT_W + 25, y + 5, a->name, c.r - CAT_W - 30, C_WHITE, F_NORMAL);
+		text_fit(CAT_W + 25, y + 5, a->name, c.r - CAT_W - 30, C_WHITE, F_UI);
 	}
 	if (!l->n)
-		text(CAT_W + 8, APPS_Y + 8, "Nothing found", C_SILVER, F_NORMAL);
+		text(CAT_W + 8, APPS_Y + 8, "Nothing found", C_SILVER, F_UI);
 	/* the foot: Run Command and Leave */
 	hline(0, c.r, c.b - FOOT_H, C_LINE);
 	foot_rect(FOOT_RUN, &r);
 	if (l->hot_foot == FOOT_RUN)
 		round_fill(r.l, r.t, r.r, r.b, C_LINE);
 	draw_icon(r.l + 3, r.t + 3, small_program, 8);
-	text(r.l + 15, r.t + 3, "Run Command...", C_WHITE, F_NORMAL);
+	text(r.l + 15, r.t + 3, "Run Command...", C_WHITE, F_UI);
 	foot_rect(FOOT_LEAVE, &r);
 	if (l->hot_foot == FOOT_LEAVE)
 		round_fill(r.l, r.t, r.r, r.b, C_LINE);
 	draw_icon(r.l + 3, r.t + 3, small_power, 8);
-	text(r.l + 15, r.t + 3, "Leave...", C_WHITE, F_NORMAL);
+	text(r.l + 15, r.t + 3, "Leave...", C_WHITE, F_UI);
 }
 
 /* what is at (x, y): 1 = category *n, 2 = application *n, 3 = foot *n */
@@ -890,7 +890,7 @@ void run_dialog(void)
 
 void leave_dialog(void)
 {
-	if (msgbox(0, "Leave", "Log out now?\n\nThis ends the session and goes back\nto the shell prompt.",
+	if (msgbox(0, "Leave", "Log out now?\n\nThis ends the session and\ngoes back to the shell prompt.",
 		   MB_OKCANCEL | MB_QUESTION) == ID_OK)
 		quit = 1;
 }

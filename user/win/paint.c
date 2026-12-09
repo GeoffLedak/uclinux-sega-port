@@ -347,7 +347,8 @@ static int paint_proc(Win *w, int msg, int a, int b)
 			frame(x, y, x + 11, y + 8, C_BLACK);
 			fill(x + 1, y + 1, x + 10, y + 7, i);
 		}
-		text(CX + 92, PAL_Y + 4, "A: colour  B: back", C_SILVER, F_NORMAL);
+		text(CX + 92, PAL_Y, "A: colour", C_SILVER, F_UI);
+		text(CX + 92, PAL_Y + 8, "B: back", C_SILVER, F_UI);
 		return 1;
 	case M_CURSOR:
 		return (a >= CX && a < CX + CW && b >= CY && b < CY + CH) ? PTR_CROSS : PTR_ARROW;

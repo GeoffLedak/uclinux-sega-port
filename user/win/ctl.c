@@ -12,7 +12,7 @@
 #include <sys/stat.h>
 #include "win.h"
 
-#define UI_FONT		F_NORMAL
+#define UI_FONT		F_UI
 
 static void notify(Win *w, int code)
 {

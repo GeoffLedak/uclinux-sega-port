@@ -303,7 +303,7 @@ static void wrap_label(const char *s, int maxw, char out[2][40])
 	int n = strlen(s), cut, i;
 
 	out[0][0] = out[1][0] = 0;
-	if (text_w(s, F_NORMAL) <= maxw || n >= 40) {
+	if (text_w(s, F_UI) <= maxw || n >= 40) {
 		strncpy(out[0], s, 39);
 		out[0][39] = 0;
 		return;
@@ -311,7 +311,7 @@ static void wrap_label(const char *s, int maxw, char out[2][40])
 	/* break at the last space that fits */
 	cut = -1;
 	for (i = 0; i < n; i++)
-		if (s[i] == ' ' && textn_w(s, i, F_NORMAL) <= maxw)
+		if (s[i] == ' ' && textn_w(s, i, F_UI) <= maxw)
 			cut = i;
 	if (cut < 0) {
 		strcpy(out[0], s);
@@ -335,7 +335,7 @@ void draw_icon_label(int x, int y, int w, const unsigned char *icon,
 	if (selected) {
 		int mw = 20;
 		for (i = 0; i < n; i++) {
-			tw = text_w(lines[i], F_NORMAL) + 4;
+			tw = text_w(lines[i], F_UI) + 4;
 			if (tw > mw)
 				mw = tw;
 		}
@@ -344,10 +344,10 @@ void draw_icon_label(int x, int y, int w, const unsigned char *icon,
 	if (icon)
 		draw_icon(x + (w - 16) / 2, y, icon, 16);
 	for (i = 0; i < n; i++) {
-		tw = text_w(lines[i], F_NORMAL);
+		tw = text_w(lines[i], F_UI);
 		if (shadow && !selected)
-			text(x + (w - tw) / 2 + 1, y + 19 + i * 9, lines[i], C_BLACK, F_NORMAL);
-		text(x + (w - tw) / 2, y + 18 + i * 9, lines[i], C_WHITE, F_NORMAL);
+			text(x + (w - tw) / 2 + 1, y + 19 + i * 9, lines[i], C_BLACK, F_UI);
+		text(x + (w - tw) / 2, y + 18 + i * 9, lines[i], C_WHITE, F_UI);
 	}
 }
 
@@ -629,8 +629,8 @@ static void menu_item_rect(Win *w, int i, Rect *r)	/* window coordinates */
 	layout(w, &l);
 	x = l.menu.l + 2;
 	for (k = 0; k < i; k++)
-		x += text_mn_w(w->menu->menus[k].title, F_NORMAL) + 10;
-	set_rect(r, x, l.menu.t, x + text_mn_w(w->menu->menus[i].title, F_NORMAL) + 10, l.menu.b);
+		x += text_mn_w(w->menu->menus[k].title, F_UI) + 8;
+	set_rect(r, x, l.menu.t, x + text_mn_w(w->menu->menus[i].title, F_UI) + 8, l.menu.b);
 }
 
 /* does r (in drawing coordinates) touch what is being drawn? */
@@ -671,13 +671,13 @@ static void draw_nc(Win *w)
 				if (cap_button_x(w, &l, i) - 3 < x1)
 					x1 = cap_button_x(w, &l, i) - 3;
 			}
-		tw = text_w(w->text, F_NORMAL);
+		tw = text_w(w->text, F_UI);
 		{
 			/* centred in the title bar if it fits there */
 			int cx = (l.cap.l + l.cap.r - tw) / 2;
 			if (cx < x0 || cx + tw > x1)
 				cx = x0;
-			text_fit(cx, l.cap.t + 3, w->text, x1 - cx, act ? C_WHITE : C_GRAY, F_NORMAL);
+			text_fit(cx, l.cap.t + 3, w->text, x1 - cx, act ? C_WHITE : C_GRAY, F_UI);
 		}
 	}
 	if (w->menu && in_clip(&l.menu)) {
@@ -687,7 +687,7 @@ static void draw_nc(Win *w)
 			menu_item_rect(w, i, &r);
 			if (menu_owner == w && menu_cur == i)
 				round_fill(r.l, r.t, r.r, r.b - 1, C_SELECT);
-			text_mn(r.l + 5, r.t + 2, w->menu->menus[i].title, C_WHITE, F_NORMAL);
+			text_mn(r.l + 4, r.t + 2, w->menu->menus[i].title, C_WHITE, F_UI);
 		}
 	}
 	if ((w->style & S_VSCROLL) && in_clip(&l.vsb))
@@ -1994,9 +1994,9 @@ static void popup_layout(Popup *p, int x, int y)
 			continue;
 		}
 		h += ITEM_H;
-		tw = text_mn_w(it->text, F_NORMAL);
+		tw = text_mn_w(it->text, F_UI);
 		tab = strchr(it->text, '\t');
-		sw = tab ? text_w(tab + 1, F_NORMAL) + 14 : 0;
+		sw = tab ? text_w(tab + 1, F_UI) + 14 : 0;
 		if (tw + sw + 26 > w)
 			w = tw + sw + 26;
 	}
@@ -2022,11 +2022,11 @@ static void popup_draw_item(Popup *p, int i)
 	round_fill(p->r.l + 2, y, p->r.r - 2, y + ITEM_H, (i == p->sel) ? C_SELECT : C_BG);
 	if (it->flags & MF_CHECK)
 		draw_icon(p->r.l + 4, y + 1, small_check, 8);
-	text_mn(p->r.l + 15, y + 2, it->text, c, F_NORMAL);
+	text_mn(p->r.l + 15, y + 2, it->text, c, F_UI);
 	tab = strchr(it->text, '\t');
 	if (tab)
-		text(p->r.r - 7 - text_w(tab + 1, F_NORMAL), y + 2, tab + 1,
-		     (it->flags & MF_GRAY) ? C_GRAY : C_SILVER, F_NORMAL);
+		text(p->r.r - 7 - text_w(tab + 1, F_UI), y + 2, tab + 1,
+		     (it->flags & MF_GRAY) ? C_GRAY : C_SILVER, F_UI);
 }
 
 static void popup_draw(Popup *p)

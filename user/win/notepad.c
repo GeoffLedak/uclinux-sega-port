@@ -841,9 +841,9 @@ static void status_show(Note *n)
 	for (i = 0; n->pend_l[i] && n->pend_l[i] == n->st_l[i]; i++)
 		;
 	if (n->pend_l[i] || n->st_l[i]) {
-		w0 = text_w(n->pend_l, F_NORMAL);
-		w1 = text_w(n->st_l, F_NORMAL);
-		invalidate_client(n->frame, 4 + textn_w(n->pend_l, i, F_NORMAL), c.b - STATUS_H + 1,
+		w0 = text_w(n->pend_l, F_UI);
+		w1 = text_w(n->st_l, F_UI);
+		invalidate_client(n->frame, 4 + textn_w(n->pend_l, i, F_UI), c.b - STATUS_H + 1,
 				  5 + (w0 > w1 ? w0 : w1), c.b);
 		strcpy(n->st_l, n->pend_l);
 	}
@@ -1589,14 +1589,14 @@ static void note_layout(Note *n)
 	win_move(n->view, 0, 0, c.r, h);
 	if (!n->fb[0])
 		return;
-	ew = c.r - 127;
+	ew = c.r - 138;
 	if (ew < 30)
 		ew = 30;
 	win_move(n->fb[0], 3, y, ew, 13);
 	x = 3 + ew + 3;
 	win_move(n->fb[1], x, y, 14, 13);
 	win_move(n->fb[2], x + 16, y, 14, 13);
-	win_move(n->fb[3], x + 34, y + 1, 66, 11);
+	win_move(n->fb[3], x + 34, y + 1, 78, 11);
 	win_move(n->fb[4], c.r - 17, y, 14, 13);
 }
 
@@ -1828,8 +1828,8 @@ static int frame_proc(Win *w, int msg, int a, int b)
 			hline(0, c.r, h, C_LINE);
 		if (opt_status) {
 			hline(0, c.r, c.b - STATUS_H, C_LINE);
-			text(4, c.b - STATUS_H + 2, n->st_l, C_SILVER, F_NORMAL);
-			text(c.r - 4 - text_w(n->st_r, F_NORMAL), c.b - STATUS_H + 2, n->st_r, C_SILVER, F_NORMAL);
+			text(4, c.b - STATUS_H + 2, n->st_l, C_SILVER, F_UI);
+			text(c.r - 4 - text_w(n->st_r, F_UI), c.b - STATUS_H + 2, n->st_r, C_SILVER, F_UI);
 		}
 		return 1;
 	case M_SIZE:

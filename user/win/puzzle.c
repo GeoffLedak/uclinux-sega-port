@@ -115,7 +115,7 @@ static int puzzle_proc(Win *w, int msg, int a, int b)
 		}
 		frame(3, 3, 5 + N * TILE, 5 + N * TILE, C_LINE);
 		sprintf(buf, "Moves: %d", p->moves);
-		text(4, 10 + N * TILE, buf, C_WHITE, F_NORMAL);
+		text(4, 10 + N * TILE, buf, C_WHITE, F_UI);
 		return 1;
 	case M_LDOWN:
 	case M_LDBL:

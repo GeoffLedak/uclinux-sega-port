@@ -99,6 +99,7 @@ void dotted_frame(int l, int t, int r, int b);	/* focus rectangle */
 #define F_NORMAL	0
 #define F_BOLD		1
 #define F_FIXED		2
+#define F_UI		F_BOLD		/* interface text: 2-pixel strokes read better on a TV */
 int  text(int x, int y, const char *s, int c, int font);
 int  textn(int x, int y, const char *s, int n, int c, int font);
 int  text_w(const char *s, int font);

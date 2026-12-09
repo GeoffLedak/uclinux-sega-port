@@ -57,7 +57,7 @@ static int look_proc(Win *w, int msg, int a, int b)
 				}
 			}
 		}
-		text(8, 34, accent_names[accent], C_SILVER, F_NORMAL);
+		text(8, 34, accent_names[accent], C_SILVER, F_UI);
 		text(8, 50, "Wallpaper:", C_WHITE, F_BOLD);
 		return 1;
 	case M_LDOWN:
@@ -159,14 +159,14 @@ static int mouse_proc(Win *w, int msg, int a, int b)
 	switch (msg) {
 	case M_PAINT:
 		text(8, 4, "Pointer Speed:", C_WHITE, F_BOLD);
-		text(8, 18, "Slow", C_SILVER, F_NORMAL);
-		text(166, 18, "Fast", C_SILVER, F_NORMAL);
+		text(8, 18, "Slow", C_SILVER, F_UI);
+		text(166, 18, "Fast", C_SILVER, F_UI);
 		text(8, 36, "Double Click Speed:", C_WHITE, F_BOLD);
 		round_fill(130, 48, 176, 78, d->lit ? C_ACCENT : C_BLACK);
 		round_frame(130, 48, 176, 78, d->lit ? C_ACCENT : C_GRAY);
 		text(140, 58, "TEST", d->lit ? C_BLACK : C_WHITE, F_BOLD);
-		text(8, 106, "(C, or the middle button of a", C_SILVER, F_NORMAL);
-		text(8, 115, "mouse, double clicks too.)", C_SILVER, F_NORMAL);
+		text(8, 106, "(C, or the middle button of a", C_SILVER, F_UI);
+		text(8, 115, "mouse, double clicks too.)", C_SILVER, F_UI);
 		return 1;
 	case M_LDBL:
 		/* double clicking the test box, at the speed being chosen */
@@ -251,9 +251,9 @@ static int display_proc(Win *w, int msg, int a, int b)
 	switch (msg) {
 	case M_PAINT:
 		text(8, 4, "Screen Margin:", C_WHITE, F_BOLD);
-		text(8, 80, "A black border round the screen,", C_SILVER, F_NORMAL);
-		text(8, 89, "for TVs that hide its edges.", C_SILVER, F_NORMAL);
-		text(8, 98, "16 suits most CRT TVs.", C_SILVER, F_NORMAL);
+		text(8, 80, "A black border for TVs", C_SILVER, F_UI);
+		text(8, 89, "that hide the picture's", C_SILVER, F_UI);
+		text(8, 98, "edges. 16 suits most TVs.", C_SILVER, F_UI);
 		return 1;
 	case M_COMMAND:
 		if (a >= ID_MARGIN && a < ID_MARGIN + 5) {
@@ -365,7 +365,7 @@ static void date_dialog(Win *owner)
 /* The System Settings window                                         */
 /* ---------------------------------------------------------------- */
 
-#define CELL_W	52
+#define CELL_W	66
 #define CELL_H	36
 
 typedef struct {
@@ -418,7 +418,7 @@ static int panel_proc(Win *w, int msg, int a, int b)
 			draw_icon_label(5 + i * CELL_W, 4, CELL_W, applets[i].icon, applets[i].title,
 					i == p->sel, 0);
 		hline(0, c.r, c.b - 11, C_LINE);
-		text(3, c.b - 9, applets[p->sel].help, C_SILVER, F_NORMAL);
+		text(3, c.b - 9, applets[p->sel].help, C_SILVER, F_UI);
 		return 1;
 	case M_LDOWN:
 	case M_LDBL:

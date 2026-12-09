@@ -67,7 +67,7 @@ static int music_proc(Win *w, int msg, int a, int b)
 	case M_PAINT:
 		draw_icon(8, 8, icon_music, 16);
 		text(30, 8, m->pid > 0 ? "Playing:" : "Finished:", C_WHITE, F_BOLD);
-		text(30, 18, m->name, C_SILVER, F_NORMAL);
+		text(30, 18, m->name, C_SILVER, F_UI);
 		return 1;
 	case M_TIMER:
 		if (m->pid > 0 && kill(m->pid, 0) < 0) {
@@ -304,8 +304,16 @@ static int fm_proc(Win *w, int msg, int a, int b)
 		win_client(w, &c);
 		fill(0, c.b - 10, c.r, c.b, C_BG);
 		hline(0, c.r, c.b - 10, C_LINE);
-		sprintf(buf, "%d folders, %d files, %ld bytes", f->dirs, f->files, f->bytes);
-		text(3, c.b - 9, buf, C_SILVER, F_NORMAL);
+		/* (short enough for the bold font in a small window) */
+		sprintf(buf, "%d folder%s, %d file%s, ", f->dirs, f->dirs == 1 ? "" : "s",
+			f->files, f->files == 1 ? "" : "s");
+		if (f->bytes < 10000)
+			sprintf(buf + strlen(buf), "%ld bytes", f->bytes);
+		else if (f->bytes < 10000L * 1024)
+			sprintf(buf + strlen(buf), "%ld KB", (f->bytes + 1023) / 1024);
+		else
+			sprintf(buf + strlen(buf), "%ld MB", (f->bytes + 1024L * 1024 - 1) / (1024L * 1024));
+		text(3, c.b - 9, buf, C_SILVER, F_UI);
 		return 1;
 	case M_SIZE:
 		fm_layout(w, f);
