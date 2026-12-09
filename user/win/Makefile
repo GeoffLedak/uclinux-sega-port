@@ -1,6 +1,6 @@
 EXEC = startx
 OBJS = main.o gfx.o gfx68k.o wm.o ctl.o hw.o art.o desktop.o bench.o notepad.o calc.o clock.o puzzle.o mines.o \
-	paint.o filemgr.o control.o
+	paint.o filemgr.o control.o term.o
 
 CFLAGS += -I.
 FLTFLAGS += -s 16384

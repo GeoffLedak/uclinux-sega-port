@@ -32,6 +32,7 @@ static void start_editor(void) { app_notepad(0); }
 static const App apps[] = {
 	{ "File Manager", "files folders home", icon_filemgr, app_home, CAT_SYSTEM, 1 },
 	{ "System Settings", "colors mouse display date time wallpaper", icon_control, app_control, CAT_SYSTEM, 1 },
+	{ "Terminal", "shell command line console prompt", icon_terminal, app_terminal, CAT_SYSTEM, 1 },
 	{ "Text Editor", "notepad write text", icon_notepad, start_editor, CAT_UTIL, 1 },
 	{ "Calculator", "sums", icon_calc, app_calc, CAT_UTIL, 1 },
 	{ "Clock", "time", icon_clock, app_clock, CAT_UTIL, 0 },
@@ -330,7 +331,8 @@ static int desktop_proc(Win *w, int msg, int a, int b)
 #define TASK_MAX	100		/* the widest a task button gets */
 #define MAXTASKS	24
 
-static const App *const quick[] = { &apps[1], &apps[2], &apps[0] };
+/* System Settings, Terminal, Text Editor, File Manager */
+static const App *const quick[] = { &apps[1], &apps[2], &apps[3], &apps[0] };
 #define NQUICK		COUNT(quick)
 
 static Win *panel, *launcher;

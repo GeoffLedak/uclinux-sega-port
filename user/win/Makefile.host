@@ -1,5 +1,5 @@
 # Build the desktop (startx) on the PC for testing: make -f Makefile.host; ./win-host script
 SRC = main.c gfx.c wm.c ctl.c host.c art.c desktop.c bench.c $(APPS)
-APPS ?= notepad.c calc.c clock.c puzzle.c mines.c paint.c filemgr.c control.c
+APPS ?= notepad.c calc.c clock.c puzzle.c mines.c paint.c filemgr.c control.c term.c
 win-host: $(SRC) win.h art.h
 	$(CC) -g -O1 -Wall -Wno-unused-function -DHOST -I. -Ihost-include -o $@ $(SRC)

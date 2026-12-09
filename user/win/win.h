@@ -370,6 +370,7 @@ void app_mines(void);
 void app_control(void);
 void app_home(void);			/* the file manager at / */
 void app_readme(void);
+void app_terminal(void);		/* the shell in a window */
 int  run_program(const char *path);	/* a Linux program in the background */
 void open_file(const char *path);	/* by its kind: text, music, program */
 void app_notepad_text(const char *title, const char *text);

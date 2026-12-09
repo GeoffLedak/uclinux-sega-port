@@ -16,6 +16,7 @@
  *	quit		stop
  */
 #include <stdio.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -241,6 +242,8 @@ static int step(void)
 		unescape(line + 4);
 	} else if (!strcmp(cmd, "wait") && n >= 2) {
 		waiting = a;
+	} else if (!strcmp(cmd, "sleep") && n >= 2) {	/* real time, ms: for programs */
+		usleep(a * 1000);
 	} else if (!strcmp(cmd, "shot")) {
 		sscanf(line, "%*s %199s", arg);
 		repaint_now();
