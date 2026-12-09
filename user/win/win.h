@@ -339,7 +339,10 @@ Win *dialog_create(Win *owner, int w, int h, const char *title, Proc proc, void 
 #define MB_INFO		0x40
 int  msgbox(Win *owner, const char *title, const char *text, int flags);
 /* returns 1 and fills path (256 bytes) if a file was chosen */
-int  file_dialog(Win *owner, const char *title, char *path, int save);
+/* a file path: a 255-character directory and a 255-character name */
+#define PATH_LEN	512
+void path_join(char *out, const char *dir, const char *name);	/* out: PATH_LEN */
+int  file_dialog(Win *owner, const char *title, char *path, int save);	/* path: PATH_LEN */
 int  input_box(Win *owner, const char *title, const char *prompt, char *buf, int max);
 
 /* ---------------- desktop.c ---------------- */

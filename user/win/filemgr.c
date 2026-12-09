@@ -19,7 +19,7 @@
  * /dev/null (the console is busy showing us). Returns its pid. */
 int run_program(const char *cmd)
 {
-	char buf[256], *argv[16], path[280], *p;
+	char buf[PATH_LEN + 16], *argv[16], path[PATH_LEN], *p;
 	int argc = 0, pid, fd;
 	struct stat st;
 
@@ -31,7 +31,7 @@ int run_program(const char *cmd)
 	if (!argc)
 		return -1;
 	if (strchr(argv[0], '/'))
-		strcpy(path, argv[0]);
+		snprintf(path, sizeof path, "%s", argv[0]);
 	else
 		sprintf(path, "/bin/%s", argv[0]);
 	if (stat(path, &st) < 0 || !(st.st_mode & 0111))
@@ -94,14 +94,14 @@ static int music_proc(Win *w, int msg, int a, int b)
 
 static void play_music(const char *path)
 {
-	char cmd[300];
+	char cmd[PATH_LEN + 16];
 	const char *base = strrchr(path, '/');
 	Music *m = calloc(1, sizeof *m);
 	Win *w;
 
 	if (!m)
 		return;
-	sprintf(cmd, "vgmplay %.280s", path);
+	snprintf(cmd, sizeof cmd, "vgmplay %s", path);
 	m->pid = run_program(cmd);
 	if (m->pid < 0) {
 		free(m);
@@ -196,20 +196,13 @@ static int cmp_entry(const void *a, const void *b)
 	return strcmp(*(char * const *)a, *(char * const *)b);
 }
 
-static void join(char *out, const char *dir, const char *name)
-{
-	if (!strcmp(dir, "/"))
-		sprintf(out, "/%.250s", name);
-	else
-		sprintf(out, "%.200s/%.50s", dir, name);
-}
-
 static void fm_fill(Win *w, FileMgr *f)
 {
 	DIR *d;
 	struct dirent *de;
 	struct stat st;
-	char path[300], *names[300];
+	static char path[PATH_LEN];	/* (static: the stack is small) */
+	char *names[300];
 	int n = 0, i;
 
 	busy(1);
@@ -223,7 +216,7 @@ static void fm_fill(Win *w, FileMgr *f)
 		while ((de = readdir(d)) != 0 && n < 300) {
 			if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
 				continue;
-			join(path, f->dir, de->d_name);
+			path_join(path, f->dir, de->d_name);
 			if (stat(path, &st) < 0)
 				continue;
 			names[n] = malloc(strlen(de->d_name) + 2);
@@ -268,7 +261,7 @@ static void fm_layout(Win *w, FileMgr *f)
 static void fm_open(Win *w, FileMgr *f)
 {
 	const char *name = list_item(f->list, list_sel(f->list));
-	char path[300], *p;
+	char path[PATH_LEN], *p;
 	struct stat st;
 
 	if (!name[0])
@@ -282,7 +275,7 @@ static void fm_open(Win *w, FileMgr *f)
 		fm_fill(w, f);
 		return;
 	}
-	join(path, f->dir, name);
+	path_join(path, f->dir, name);
 	if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
 		strncpy(f->dir, path, sizeof f->dir - 1);
 		fm_fill(w, f);
@@ -294,7 +287,7 @@ static void fm_open(Win *w, FileMgr *f)
 static int fm_proc(Win *w, int msg, int a, int b)
 {
 	FileMgr *f = w->data;
-	char buf[300], path[300];
+	char buf[300], path[PATH_LEN];
 	const char *name;
 	Rect c;
 
@@ -352,7 +345,7 @@ static int fm_proc(Win *w, int msg, int a, int b)
 			name = list_item(f->list, list_sel(f->list));
 			if (!name[0] || !strcmp(name, ".."))
 				return 1;
-			join(path, f->dir, name);
+			path_join(path, f->dir, name);
 			sprintf(buf, "Delete %.200s?", path);
 			if (msgbox(w, "Confirm Delete", buf, MB_YESNO | MB_QUESTION) == ID_YES) {
 				struct stat st;
@@ -366,7 +359,7 @@ static int fm_proc(Win *w, int msg, int a, int b)
 		case CM_MKDIR:
 			buf[0] = 0;
 			if (input_box(w, "Create Directory", "Name:", buf, 60) && buf[0]) {
-				join(path, f->dir, buf);
+				path_join(path, f->dir, buf);
 				if (mkdir(path, 0755) < 0)
 					msgbox(w, "File Manager", "Cannot create it.\n(The ROM file system is read-only:\ntry /tmp.)",
 					       MB_OK | MB_EXCLAIM);

@@ -54,7 +54,7 @@ typedef struct {
 	int cur, anchor;		/* caret, other end of the selection */
 	int top, left;			/* first row and column shown */
 	int want;			/* column to keep on up/down */
-	char path[256], name[44];
+	char path[PATH_LEN], name[44];
 	char caret, dragging, readonly, ovr, undoing, find_open, match_case;
 	char find[64], repl[64];
 	int ver;			/* counts changes to the text */
@@ -1048,7 +1048,7 @@ static int load(Note *n, const char *path)
 static int save(Note *n, int as)
 {
 	Win *w = n->frame;
-	char path[256];
+	char path[PATH_LEN];
 	int fd;
 
 	if (as || !n->path[0]) {
@@ -1815,7 +1815,7 @@ static int frame_proc(Win *w, int msg, int a, int b)
 {
 	Note *n = w->data;
 	Rect c;
-	char path[256];
+	char path[PATH_LEN];
 	int i, h;
 
 	if (!n->view && msg != M_DESTROY)

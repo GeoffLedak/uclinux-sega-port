@@ -1460,6 +1460,10 @@ static int poll_event(Event *e)
 		}
 		return poll_event(e);
 	}
+	/* The kernel makes an event when Start is pressed but not when it's
+	 * let go: take that from the state here, or the next press would
+	 * look like Start still held, until the pointer moved. */
+	last_pad = in.pad;
 	if (in.x != ptr_x || in.y != ptr_y) {
 		ptr_x = in.x;
 		ptr_y = in.y;

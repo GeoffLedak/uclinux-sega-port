@@ -34,6 +34,8 @@ static char keys[256];
 static int nkeys;
 static int waiting;			/* frames left of a wait */
 
+static int pad;				/* the pad's buttons (0x80 Start) */
+
 static void push(void)
 {
 	struct hw_input *e = &queue[qh];
@@ -41,7 +43,7 @@ static void push(void)
 	e->x = px;
 	e->y = py;
 	e->buttons = pb;
-	e->pad = 0;
+	e->pad = pad;
 	e->time = frames;
 	qh = (qh + 1) & 63;
 }
@@ -226,6 +228,11 @@ static int step(void)
 	} else if (!strcmp(cmd, "drag") && n == 3) {
 		pb |= B_LEFT; push();
 		drag_steps = 8; drag_x = a; drag_y = b;
+	} else if (!strcmp(cmd, "start")) {	/* press and release the pad's Start */
+		pad = 0x80;
+		push();
+		pad = 0;
+		push();
 	} else if (!strcmp(cmd, "key")) {
 		unescape(line + 4);
 	} else if (!strcmp(cmd, "wait") && n >= 2) {
@@ -292,7 +299,7 @@ int hw_input(struct hw_input *e)
 	e->x = px;
 	e->y = py;
 	e->buttons = pb;
-	e->pad = 0;
+	e->pad = pad;
 	e->time = frames;
 	moved = 0;
 	return 0;

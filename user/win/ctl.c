@@ -928,14 +928,15 @@ static int cmp_str(const void *a, const void *b)
 	return strcmp(*(char * const *)a, *(char * const *)b);
 }
 
-static void join(char *out, const char *dir, const char *name)
+/* dir/name into out (PATH_LEN bytes); a name starting with / is used as it is */
+void path_join(char *out, const char *dir, const char *name)
 {
 	if (name[0] == '/')
-		strcpy(out, name);
+		snprintf(out, PATH_LEN, "%s", name);
 	else if (!strcmp(dir, "/"))
-		sprintf(out, "/%s", name);
+		snprintf(out, PATH_LEN, "/%s", name);
 	else
-		sprintf(out, "%s/%s", dir, name);
+		snprintf(out, PATH_LEN, "%s/%s", dir, name);
 }
 
 static void fd_fill(FileDlg *f)
@@ -943,7 +944,8 @@ static void fd_fill(FileDlg *f)
 	DIR *d;
 	struct dirent *de;
 	struct stat st;
-	char path[300], *names[200];
+	static char path[PATH_LEN];	/* (static: the stack is small) */
+	char *names[200];
 	int dirflag[200], n = 0, i;
 
 	list_clear(f->files);
@@ -955,7 +957,7 @@ static void fd_fill(FileDlg *f)
 		while ((de = readdir(d)) != 0 && n < 200) {
 			if (de->d_name[0] == '.')
 				continue;
-			join(path, f->dir, de->d_name);
+			path_join(path, f->dir, de->d_name);
 			if (stat(path, &st) < 0)
 				continue;
 			names[n] = malloc(strlen(de->d_name) + 1);
@@ -998,8 +1000,8 @@ static void fd_chdir(FileDlg *f, const char *name)
 		else if (p)
 			*p = 0;
 	} else {
-		char path[256];
-		join(path, f->dir, name);
+		char path[PATH_LEN];
+		path_join(path, f->dir, name);
 		strncpy(f->dir, path, sizeof f->dir - 1);
 	}
 	fd_fill(f);
@@ -1008,12 +1010,12 @@ static void fd_chdir(FileDlg *f, const char *name)
 static int fd_ok(Win *w, FileDlg *f)
 {
 	const char *name = edit_text(f->name);
-	char path[256];
+	char path[PATH_LEN];
 	struct stat st;
 
 	if (!name[0])
 		return 0;
-	join(path, f->dir, name);
+	path_join(path, f->dir, name);
 	if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
 		strcpy(f->dir, path);
 		edit_set(f->name, "");

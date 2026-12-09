@@ -22,7 +22,7 @@ typedef struct {
 	int drawing, colour;		/* a button is down; its colour */
 	int x0, y0, x1, y1;		/* shape being dragged, or the last point */
 	int shape;			/* a line or rectangle is being dragged */
-	char path[256];
+	char path[PATH_LEN];
 	int modified;
 } Paint;
 
@@ -244,7 +244,7 @@ static void set_title(Win *w, Paint *p)
 
 static int do_save(Win *w, Paint *p, int as)
 {
-	char path[256];
+	char path[PATH_LEN];
 
 	strcpy(path, p->path[0] ? p->path : "/tmp/picture.bmp");
 	if ((as || !p->path[0]) && !file_dialog(w, "Save As", path, 1))
@@ -318,7 +318,7 @@ static int paint_proc(Win *w, int msg, int a, int b)
 {
 	Paint *p = w->data;
 	int i, x, y, right = (msg == M_RDOWN || msg == M_RUP);
-	char path[256];
+	char path[PATH_LEN];
 
 	switch (msg) {
 	case M_PAINT:
