@@ -165,7 +165,7 @@ static void make_wallpaper(void)
 		/* the sky: indigo, darker towards the top */
 		lv = 4 * y / h + 1;
 		if (wallpaper == 2)
-			add_run(y, 0, w, C_INDIGO * 0x11111111u);
+			add_run(y, 0, w, C_BLACK * 0x11111111u);	/* plain: black */
 		else
 			add_run(y, 0, w, mix(C_INDIGO, C_BLACK, lv > 4 ? 4 : lv, y));
 		if (wallpaper == 1) {
