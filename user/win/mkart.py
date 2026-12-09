@@ -20,8 +20,10 @@ FONT_C = os.path.join(HERE, "../../linux-2.0.x/arch/m68knommu/platform/"
 # Two of them, the accent and its selection shade, are set from ACCENTS.
 PALETTE = [
     (0, 0, 0),   # C_BLACK   views
-    (1, 1, 1),   # C_BG      windows, title bars, menus, the panel
-    (2, 2, 2),   # C_LINE    separators, outlines, button faces
+    (0, 0, 1),   # C_BG      windows, menus, the panel: near-black navy
+                 #           (1,1,1 is the darkest true grey; this reads
+                 #           darker on a TV, but isn't black)
+    (1, 1, 2),   # C_LINE    title bars, separators, button faces: slate
     (3, 3, 3),   # C_GRAY    disabled text, outlines, sliders
     (5, 5, 5),   # C_SILVER  secondary text
     (7, 7, 7),   # C_WHITE   text
