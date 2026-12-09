@@ -55,7 +55,6 @@ romfs:
 	*2.4.*) ;; \
 	*) echo "ttyS0:linux:/bin/sh" >> $(ROMFSDIR)/etc/inittab ;; \
 	esac
-	$(ROMFSINST) /etc/logo
 	$(ROMFSINST) /etc/motd
 	# error messages (strerror, perror): "Invalid argument", not "Unknown error 22"
 	$(ROMFSINST) liberror.txt /lib/liberror.txt
