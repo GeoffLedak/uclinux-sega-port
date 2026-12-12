@@ -12,8 +12,8 @@
  *
  * Moving a window and scrolling copy the pixels already on the screen
  * and draw only what comes into view, so a window can be dragged about
- * with its contents showing. Sizing shows an outline, and the window is
- * drawn once at the end.
+ * with its contents showing (if move_outline is off). Otherwise moving,
+ * like sizing, shows an outline, and the window is drawn once at the end.
  */
 #include <stdlib.h>
 #include <stdio.h>
@@ -42,6 +42,7 @@ void (*wm_changed)(void);		/* the panel's task manager */
 int dbl_time = 30;			/* frames between the clicks of a double click */
 int pointer_speed = 3;			/* the middle one: one pixel per mouse step */
 int accent;
+int move_outline = 1;			/* moving a window shows just its outline */
 
 /* quarter pixels for each step of the mouse (and a quarter of the d-pad's
  * top speed, in quarter pixels a frame) */
@@ -1630,8 +1631,9 @@ static void snap_rect(int snap, Rect *r)
 }
 
 /*
- * Moving: the window itself follows the pointer (copying its pixels, so
- * it's quick). Sizing: an outline follows it, and the window is sized
+ * Moving: an outline follows the pointer, and the window is moved at the
+ * end; or, with move_outline off, the window itself follows it (copying
+ * its pixels). Sizing: an outline follows it, and the window is sized
  * at the end. keyboard: started from the window menu (arrows, Enter,
  * Esc). Returns 1 if the window was moved or sized.
  */
@@ -1641,6 +1643,7 @@ static int track(Win *w, int ht, int keyboard)
 	int sx = ptr_x, sy = ptr_y, drawn = 0, done = 0, ok = 1;
 	int mw = min_width(w), mh = min_height(w), moved = 0, snap = SNAP_NONE;
 	int moving = (ht == HT_CAPTION), started = keyboard;
+	int outline = !moving || move_outline;
 	Event e;
 
 	repaint_now();
@@ -1662,7 +1665,7 @@ static int track(Win *w, int ht, int keyboard)
 		ptr_y = sy;
 		set_pointer(moving ? PTR_ARROW : PTR_SIZE_NWSE);
 	}
-	if (!moving && keyboard) {
+	if (outline && keyboard) {
 		xor_frame(r.l, r.t, r.r, r.b, 2);
 		drawn = 1;
 	}
@@ -1725,7 +1728,18 @@ static int track(Win *w, int ht, int keyboard)
 						xor_frame(sr.l, sr.t, sr.r, sr.b, 2);
 					}
 				}
-				if (memcmp(&n, &r, sizeof n)) {
+				if (outline) {
+					/* (xor: the two outlines can cross) */
+					if (!drawn) {
+						xor_frame(n.l, n.t, n.r, n.b, 2);
+						drawn = 1;
+						r = n;
+					} else if (memcmp(&n, &r, sizeof n)) {
+						xor_frame(r.l, r.t, r.r, r.b, 2);
+						xor_frame(n.l, n.t, n.r, n.b, 2);
+						r = n;
+					}
+				} else if (memcmp(&n, &r, sizeof n)) {
 					if (snap)
 						xor_frame(sr.l, sr.t, sr.r, sr.b, 2);
 					win_move(w, n.l - pr.l, n.t - pr.t, n.r - n.l, n.b - n.t);
@@ -1771,16 +1785,18 @@ static int track(Win *w, int ht, int keyboard)
 	if (snap)
 		xor_frame(sr.l, sr.t, sr.r, sr.b, 2);
 	if (moving) {
-		if (!ok && memcmp(&r, &start, sizeof r))
-			win_move(w, start.l - pr.l, start.t - pr.t, start.r - start.l, start.b - start.t);
-		else if (ok && snap == SNAP_MAX) {
+		if (!ok && memcmp(&r, &start, sizeof r)) {
+			if (!outline)
+				win_move(w, start.l - pr.l, start.t - pr.t, start.r - start.l, start.b - start.t);
+		} else if (ok && snap == SNAP_MAX) {
 			w->nr = start;
 			win_set_state(w, W_MAX);
 		} else if (ok && snap) {
 			/* half the screen; restoring brings back its size */
 			snap_rect(snap, &sr);
 			win_move(w, sr.l, sr.t, sr.r - sr.l, sr.b - sr.t);
-		}
+		} else if (ok && outline && memcmp(&r, &start, sizeof r))
+			win_move(w, r.l - pr.l, r.t - pr.t, r.r - r.l, r.b - r.t);
 		moved = memcmp(&r, &start, sizeof r) != 0;
 	} else if (ok && drawn && memcmp(&r, &start, sizeof r)) {
 		win_move(w, r.l - pr.l, r.t - pr.t, r.r - r.l, r.b - r.t);

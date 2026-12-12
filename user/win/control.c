@@ -10,7 +10,7 @@
 #include "win.h"
 
 /* ---------------------------------------------------------------- */
-/* Appearance: the accent colour and the wallpaper                   */
+/* Appearance: the accent colour, the wallpaper, moving windows      */
 /* ---------------------------------------------------------------- */
 
 /*
@@ -19,10 +19,12 @@
  */
 #define ID_ACCENT	100		/* + 0 - 7 */
 #define ID_WALL		110		/* + 0 - 2 */
+#define ID_OUTLINE	120		/* moving windows: an outline */
+#define ID_CONTENTS	121		/* moving windows: the whole window */
 #define SW		14		/* a colour swatch */
 
 typedef struct {
-	int old_accent, old_wall;
+	int old_accent, old_wall, old_outline;
 } LookDlg;
 
 /* the others, in the nearest fixed colours */
@@ -59,6 +61,7 @@ static int look_proc(Win *w, int msg, int a, int b)
 		}
 		text(8, 34, accent_names[accent], C_SILVER, F_UI);
 		text(8, 50, "Wallpaper:", C_WHITE, F_BOLD);
+		text(8, 102, "Moving Windows:", C_WHITE, F_BOLD);
 		return 1;
 	case M_LDOWN:
 	case M_LDBL:
@@ -82,8 +85,13 @@ static int look_proc(Win *w, int msg, int a, int b)
 			set_wallpaper(a - ID_WALL);
 			return 1;
 		}
+		if (a == ID_OUTLINE || a == ID_CONTENTS) {
+			move_outline = (a == ID_OUTLINE);
+			return 1;
+		}
 		if (a == ID_CANCEL) {
 			set_accent(d->old_accent);
+			move_outline = d->old_outline;
 			if (wallpaper != d->old_wall)
 				set_wallpaper(d->old_wall);
 		}
@@ -100,12 +108,17 @@ static void look_dialog(Win *owner)
 
 	d.old_accent = accent;
 	d.old_wall = wallpaper;
-	dlg = dialog_create(owner, 168, 118, "Appearance", look_proc, &d);
+	d.old_outline = move_outline;
+	dlg = dialog_create(owner, 168, 162, "Appearance", look_proc, &d);
 	for (i = 0; i < WALLPAPERS; i++)
 		ctl_check(dlg, 12, 62 + i * 12, 120, 11, wallpaper_names[i], ID_WALL + i, 1);
 	check_set(ctl_find(dlg, ID_WALL + wallpaper), 1);
-	ctl_button(dlg, 64, 100, 46, 14, "OK", ID_OK, 1);
-	ctl_button(dlg, 116, 100, 46, 14, "Cancel", ID_CANCEL, 0);
+	/* (group 2: apart from the wallpaper's) */
+	ctl_check(dlg, 12, 114, 150, 11, "Show an &outline", ID_OUTLINE, 2);
+	ctl_check(dlg, 12, 126, 150, 11, "Show the &whole window", ID_CONTENTS, 2);
+	check_set(ctl_find(dlg, move_outline ? ID_OUTLINE : ID_CONTENTS), 1);
+	ctl_button(dlg, 64, 144, 46, 14, "OK", ID_OK, 1);
+	ctl_button(dlg, 116, 144, 46, 14, "Cancel", ID_CANCEL, 0);
 	win_set_focus(ctl_find(dlg, ID_WALL + wallpaper));
 	dialog_run(dlg);
 }
@@ -376,7 +389,7 @@ typedef struct {
 } Applet;
 
 static const Applet applets[] = {
-	{ "Appearance", icon_cp_color, look_dialog, "The accent color and the wallpaper" },
+	{ "Appearance", icon_cp_color, look_dialog, "Accent color, wallpaper, moving windows" },
 	{ "Mouse", icon_cp_mouse, mouse_dialog, "Pointer and double click speed" },
 	{ "Display", icon_cp_display, display_dialog, "A border for TVs that hide the edges" },
 	{ "Date/Time", icon_cp_date, date_dialog, "Sets the date and time" },
@@ -515,6 +528,8 @@ static const char readme[] =
 	"  right: minimize, maximize and close.\n"
 	"  The icon on the left (or a right click\n"
 	"  on the title bar) opens the window menu.\n"
+	"  System Settings, Appearance: move just\n"
+	"  an outline (quicker) or the whole window.\n"
 	"\n"
 	"THE CONTROLLER (port 1)\n"
 	"  D-pad   move the pointer (hold to speed up)\n"

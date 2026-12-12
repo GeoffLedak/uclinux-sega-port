@@ -680,7 +680,7 @@ void list_set_sel(Win *w, int i)
 /* ---------------------------------------------------------------- */
 
 #define CHECKED(w)	((w)->vpos)
-#define RADIO(w)	((w)->vmax)
+#define RADIO(w)	((w)->vmax)	/* 0: a check box; else its group */
 
 static int check_proc(Win *w, int msg, int a, int b)
 {
@@ -717,10 +717,10 @@ static int check_proc(Win *w, int msg, int a, int b)
 	case M_LDBL:
 	case M_CLICK:
 		if (RADIO(w)) {
-			/* option buttons in a window turn each other off */
+			/* option buttons of a group turn each other off */
 			Win *o;
 			for (o = w->parent->child; o; o = o->next)
-				if (o != w && o->proc == check_proc && RADIO(o) && CHECKED(o)) {
+				if (o != w && o->proc == check_proc && RADIO(o) == RADIO(w) && CHECKED(o)) {
 					CHECKED(o) = 0;
 					invalidate(o);
 				}

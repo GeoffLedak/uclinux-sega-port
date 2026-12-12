@@ -52,6 +52,7 @@ enum {
 };
 void set_accent(int i);			/* 0 - ACCENTS - 1 (art.h: accent_names) */
 extern int accent;
+extern int move_outline;	/* moving a window: an outline (1) or the window */
 
 typedef struct { short l, t, r, b; } Rect;	/* right and bottom exclusive */
 
@@ -316,6 +317,7 @@ Win *ctl_button(Win *p, int x, int y, int w, int h, const char *text, int id, in
 Win *ctl_label(Win *p, int x, int y, int w, int h, const char *text);
 Win *ctl_edit(Win *p, int x, int y, int w, int h, const char *text, int id);
 Win *ctl_list(Win *p, int x, int y, int w, int h, int id);
+/* radio: 0 a check box, else an option button of group 1, 2 ... */
 Win *ctl_check(Win *p, int x, int y, int w, int h, const char *text, int id, int radio);
 Win *ctl_icon(Win *p, int x, int y, const unsigned char *icon);
 Win *ctl_find(Win *dlg, int id);
