@@ -248,6 +248,9 @@ static int step(void)
 		sscanf(line, "%*s %199s", arg);
 		repaint_now();
 		shot(arg);
+	} else if (!strcmp(cmd, "redraw")) {	/* everything, from scratch */
+		invalidate(root);
+		repaint_now();
 	} else if (!strcmp(cmd, "quit")) {
 		quit = 1;
 		return 0;

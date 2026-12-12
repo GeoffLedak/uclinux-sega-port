@@ -1480,6 +1480,8 @@ static int view_proc(Win *w, int msg, int a, int b)
 		set_timer(w, a ? 30 : 0);
 		refresh(n);
 		return 1;
+	case M_ACTIVATE:
+		return 1;		/* (the window's M_ACTIVATE sees to the caret) */
 	case M_SIZE:
 		if (geometry(n))
 			relines(n);

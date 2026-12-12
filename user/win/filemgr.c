@@ -2132,6 +2132,8 @@ static int view_proc(Win *w, int msg, int a, int b)
 			win_show(f->addr, 0);
 			win_show(f->crumbs, 1);
 		}
+		/* fall through: the selection's colour */
+	case M_ACTIVATE:
 		for (i = 0; i < f->n; i++)
 			if ((f->e[i].sel & 1) || i == f->cur)
 				inval_item(f, i);

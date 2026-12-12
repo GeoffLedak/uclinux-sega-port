@@ -238,14 +238,23 @@ static int sizable(Win *w)
 /* Damage and painting                                               */
 /* ---------------------------------------------------------------- */
 
-#define NDAMAGE 10
+#define NDAMAGE 16
 static Rect damage[NDAMAGE];
 static int ndamage;
 
+#define AREA(a)	MUL16((a).r - (a).l, (a).b - (a).t)
+
+/*
+ * The damage is kept as rectangles that don't overlap. Two that overlap
+ * are joined if the rectangle around both is hardly bigger; otherwise
+ * only the part of the new one outside the old is added (joining a
+ * window's thin border with something beside it would have the whole
+ * window redrawn).
+ */
 void invalidate_screen(const Rect *r0)
 {
-	Rect r = *r0, s;
-	int i;
+	Rect r = *r0, s, b, p[4];
+	int i, n;
 
 	set_rect(&s, 0, 0, SCR_W, SCR_H);
 	if (!rect_and(&r, &s))
@@ -255,13 +264,31 @@ void invalidate_screen(const Rect *r0)
 		if (r.l >= d->l && r.t >= d->t && r.r <= d->r && r.b <= d->b)
 			return;
 		if (r.l < d->r && r.r > d->l && r.t < d->b && r.b > d->t) {
-			/* overlapping: merge */
-			if (r.l > d->l) r.l = d->l;
-			if (r.t > d->t) r.t = d->t;
-			if (r.r < d->r) r.r = d->r;
-			if (r.b < d->b) r.b = d->b;
-			damage[i] = damage[--ndamage];
-			i = -1;			/* the bigger one may overlap others */
+			b = r;
+			if (b.l > d->l) b.l = d->l;
+			if (b.t > d->t) b.t = d->t;
+			if (b.r < d->r) b.r = d->r;
+			if (b.b < d->b) b.b = d->b;
+			if ((long)AREA(b) <= (long)AREA(r) + AREA(*d)) {
+				/* join them */
+				r = b;
+				damage[i] = damage[--ndamage];
+				i = -1;		/* the bigger one may overlap others */
+				continue;
+			}
+			/* the parts of r above, below, left and right of d */
+			n = 0;
+			if (r.t < d->t)
+				set_rect(&p[n++], r.l, r.t, r.r, d->t);
+			if (r.b > d->b)
+				set_rect(&p[n++], r.l, d->b, r.r, r.b);
+			if (r.l < d->l)
+				set_rect(&p[n++], r.l, r.t > d->t ? r.t : d->t, d->l, r.b < d->b ? r.b : d->b);
+			if (r.r > d->r)
+				set_rect(&p[n++], d->r, r.t > d->t ? r.t : d->t, r.r, r.b < d->b ? r.b : d->b);
+			for (i = 0; i < n; i++)
+				invalidate_screen(&p[i]);
+			return;
 		}
 	}
 	if (ndamage == NDAMAGE) {
@@ -1162,6 +1189,58 @@ void win_set_state(Win *w, int st)
 	changed(w);
 }
 
+/* the frame: the border, title bar, menu bar and scroll bars */
+static void inval_frame(Win *w)
+{
+	Rect s, c;
+
+	if (w->state == W_MIN || !win_shown(w))
+		return;
+	win_screen(w, &s);
+	win_client_screen(w, &c);
+	invalidate_minus(&s, &c);
+}
+
+/*
+ * A window became active or stopped being: its frame changes colour,
+ * and so does what has the keyboard in it (its outline, the selection,
+ * the caret). Only that is redrawn, not the whole window (a third of a
+ * second for a big one). The control with the keyboard gets M_ACTIVATE
+ * too: it can redraw just what shows the keyboard (and return 1), or
+ * it is redrawn whole.
+ */
+static void active_changed(Win *w, int on)
+{
+	Win *f = w->focus;
+
+	inval_frame(w);
+	if (f && !f->dead && win_shown(f) && w->state != W_MIN) {
+		inval_frame(f);
+		if (!send(f, M_ACTIVATE, on, 0))
+			invalidate(f);
+	}
+}
+
+/* raise w to the top: what was in front of it comes into view */
+static void raise_win(Win *w)
+{
+	Win *s;
+	Rect r, a;
+
+	if (w->state != W_MIN && win_shown(w)) {
+		win_screen(w, &r);
+		for (s = w->next; s; s = s->next) {
+			if (!win_shown(s))
+				continue;
+			win_screen(s, &a);
+			if (rect_and(&a, &r))
+				invalidate_screen(&a);
+		}
+	}
+	unlink_win(w);
+	link_top(w);
+}
+
 void win_activate(Win *w)
 {
 	Win *old;
@@ -1174,24 +1253,20 @@ void win_activate(Win *w)
 	if (w == active) {
 		/* make sure it is on top anyway */
 		Win *n = w->next;
-		if (n && (!(n->style & S_TOPMOST) || (w->style & S_TOPMOST))) {
-			unlink_win(w);
-			link_top(w);
-			invalidate(w);
-		}
+		if (n && (!(n->style & S_TOPMOST) || (w->style & S_TOPMOST)))
+			raise_win(w);
 		return;
 	}
 	old = active;
 	active = w;
-	unlink_win(w);
-	link_top(w);
+	raise_win(w);
 	if (old) {
-		invalidate(old);
+		active_changed(old, 0);
 		send(old, M_ACTIVATE, 0, 0);
 	}
 	if (!active || active != w)
 		return;			/* (the old one did something about it) */
-	invalidate(w);
+	active_changed(w, 1);
 	send(w, M_ACTIVATE, 1, 0);
 	changed(w);
 }
