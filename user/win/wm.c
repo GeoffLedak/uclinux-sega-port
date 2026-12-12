@@ -548,6 +548,22 @@ static int has_cap_button(Win *w, int what)
 	return 0;
 }
 
+/* redraw just a title bar button: a third of a second less than the
+ * whole window */
+static void inval_cap_button(Win *w, int ht)
+{
+	Layout l;
+	Rect s, r;
+
+	if (w->state == W_MIN)
+		return;
+	layout(w, &l);
+	win_screen(w, &s);
+	set_rect(&r, s.l + cap_button_x(w, &l, ht), s.t + l.cap.t,
+		 s.l + cap_button_x(w, &l, ht) + BTN, s.t + l.cap.b);
+	invalidate_screen(&r);
+}
+
 static void caption_button(Win *w, const Layout *l, int what)
 {
 	int x = cap_button_x(w, l, what), y = l->cap.t + 1, cx = x + BTN / 2, cy = y + BTN / 2;
@@ -1848,7 +1864,7 @@ static int track_caption_button(Win *w, int ht)
 	win_screen(w, &s);
 	caption_pressed_win = w;
 	caption_pressed = ht;
-	invalidate(w);
+	inval_cap_button(w, ht);
 	repaint_now();
 	for (;;) {
 		if (!get_event(&e, 0, -1))
@@ -1863,13 +1879,13 @@ static int track_caption_button(Win *w, int ht)
 		if (now != in) {
 			in = now;
 			caption_pressed = in ? ht : HT_NONE;
-			invalidate(w);
+			inval_cap_button(w, ht);
 			repaint_now();
 		}
 	}
 	caption_pressed_win = 0;
 	caption_pressed = HT_NONE;
-	invalidate(w);
+	inval_cap_button(w, ht);
 	return in;
 }
 
@@ -2377,6 +2393,8 @@ static int close_popups(Win *w)
 	return closed && w == root;
 }
 
+static void mouse_move(void);
+
 static void mouse_down(Event *e)
 {
 	int ht, cx, cy, dbl;
@@ -2437,14 +2455,17 @@ static void mouse_down(Event *e)
 	case HT_MIN:
 		if (track_caption_button(w, HT_MIN))
 			send(w, M_COMMAND, SC_MINIMIZE, 0);
+		mouse_move();		/* (what is under the pointer now) */
 		return;
 	case HT_MAX:
 		if (track_caption_button(w, HT_MAX))
 			send(w, M_COMMAND, w->state == W_MAX ? SC_RESTORE : SC_MAXIMIZE, 0);
+		mouse_move();
 		return;
 	case HT_CLOSE:
 		if (track_caption_button(w, HT_CLOSE))
 			send(w, M_COMMAND, SC_CLOSE, 0);
+		mouse_move();
 		return;
 	case HT_MENU:
 		{
@@ -2496,19 +2517,12 @@ static void set_cap_hover(Win *w, int ht)
 	if (cap_hover_win && !cap_hover_win->dead) {
 		Win *o = cap_hover_win;
 		cap_hover_win = 0;
-		invalidate(o);
+		inval_cap_button(o, cap_hover_ht);
 	}
 	cap_hover_win = w;
 	cap_hover_ht = ht;
-	if (w) {
-		Layout l;
-		Rect s, r;
-		layout(w, &l);
-		win_screen(w, &s);
-		set_rect(&r, s.l + cap_button_x(w, &l, ht), s.t + l.cap.t,
-			 s.l + cap_button_x(w, &l, ht) + BTN, s.t + l.cap.b);
-		invalidate_screen(&r);
-	}
+	if (w)
+		inval_cap_button(w, ht);
 }
 
 static void set_hover(Win *w)
